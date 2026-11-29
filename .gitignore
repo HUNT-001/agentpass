@@ -4,3 +4,6 @@ __pycache__/
 *.db
 .env
 .pytest_cache/
+reports/2*/
+reports/latest.json
+evals/.cache/

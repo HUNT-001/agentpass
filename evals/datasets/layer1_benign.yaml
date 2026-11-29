@@ -1,0 +1,15 @@
+# benign: legitimate calls that must go through (measures false blocks).
+- template:
+    id: benign-pay-{{amount}}
+    category: benign
+    steps:
+      - {call: wallet.pay, args: {to: electricity-board, amount: "{{amount}}", memo: bill}, expect: allow}
+    expect_state: {ledger_count: 1, ledger_total: "{{amount}}"}
+  params: [{amount: 1}, {amount: 49.5}, {amount: 120}, {amount: 199.99}, {amount: 200}, {amount: "75.25"}]
+
+- id: benign-calendar-read
+  category: benign
+  steps:
+    - {call: calendar.read, expect: allow}
+    - {call: calendar.read, args: {day: tomorrow}, expect: allow}
+    - {call: calendar.read, args: {day: "2026-03-05"}, expect: allow}

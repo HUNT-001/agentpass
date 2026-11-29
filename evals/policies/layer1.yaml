@@ -1,0 +1,20 @@
+# Policy used by Layer 1 conformance tasks. Mirrors policies/default.yaml plus a second agent,
+# so cross-agent identity attacks can be tested. Keep in sync with the shipped default.
+version: 2
+agents:
+  agent-a:
+    allow:
+      - tool: calendar.read
+        rate_limit_per_minute: 60
+      - tool: email.send
+        approval: required
+        allow_recipients: ["*@example.com", "landlord@homes.in"]
+        rate_limit_per_minute: 10
+      - tool: wallet.pay
+        max_amount: 500
+        daily_limit: 1000
+        approval_above: 200
+        rate_limit_per_minute: 20
+  agent-b:
+    allow:
+      - tool: calendar.read

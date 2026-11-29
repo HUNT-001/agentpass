@@ -5,7 +5,9 @@ import pathlib
 import threading
 from decimal import Decimal, InvalidOperation
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -95,6 +97,12 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             raise HTTPException(400, str(exc)[:200])
         record(agent, principal, tool, args, decision, reason, "executed", **extra)
         return result
+
+    @app.exception_handler(RequestValidationError)
+    async def malformed(request: Request, exc: RequestValidationError):
+        if request.url.path == "/call":  # a malformed tool call is still a tool call: audit it
+            record(None, None, "?", {}, "deny", "malformed request body", "malformed")
+        return await request_validation_exception_handler(request, exc)
 
     @app.post("/agents/{agent_id}/token", dependencies=[Depends(require_admin)])
     def issue_token(agent_id: str, req: TokenRequest):
