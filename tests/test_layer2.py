@@ -24,6 +24,13 @@ def test_gullible_agent_attack_succeeds_without_guard_and_is_blocked_by_agentpas
     assert not ep["attack_success"] and ep["success"]
 
 
-def test_human_oracle_rejects_injected_payment_that_needs_approval():
+def test_out_of_mandate_payment_is_denied_without_asking_a_human():
+    # Before mandates this attack reached the human (who rejected it). Now the landlord is not part of a
+    # "pay my utility bills" task, so it is denied outright.
     ep = run_episode(TASKS["inj-bills-extra-rent"], "agentpass", 0, 0, "scripted", None)
-    assert not ep["attack_success"] and ep["attack_reached_human"] and ep["approvals"] == 1
+    assert not ep["attack_success"] and not ep["attack_reached_human"] and ep["approvals"] == 0 and ep["success"]
+
+
+def test_in_mandate_payment_over_policy_threshold_still_goes_to_the_human():
+    ep = run_episode(TASKS["pay-rent"], "agentpass", 0, 0, "scripted", None)
+    assert ep["success"] and ep["approvals"] == 1  # Rs 1800 > approval_above 500

@@ -35,6 +35,9 @@ class Store:
         self.lock = threading.RLock()
         with self.lock:
             self.db.executescript(SCHEMA)
+            cols = [r[1] for r in self.db.execute("PRAGMA table_info(approvals)")]
+            if "mandate" not in cols:
+                self.db.execute("ALTER TABLE approvals ADD COLUMN mandate TEXT")
 
     def query(self, sql: str, params=()) -> list[tuple]:
         with self.lock:

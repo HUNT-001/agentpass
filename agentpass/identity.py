@@ -1,6 +1,7 @@
 """Ed25519-signed agent identity tokens: who the agent is, whom it acts for, and what it may call.
 
-Claims: agent, on_behalf_of, iat, exp, jti (unique id, revocable), aud, and optional tools (scope).
+Claims: agent, on_behalf_of, iat, exp, jti (unique id, revocable), aud, optional tools (scope) and optional
+mandate (task-scoped token: every call is checked against that confirmed task mandate).
 """
 import base64
 import json
@@ -57,12 +58,14 @@ class Issuer:
         return self.key.public_key()
 
     def issue(self, agent_id: str, principal: str, ttl: int = 3600, tools: list[str] | None = None,
-              audience: str | None = None) -> str:
+              audience: str | None = None, mandate: str | None = None) -> str:
         now = int(time.time())
         claims = {"agent": agent_id, "on_behalf_of": principal, "iat": now, "exp": now + ttl,
                   "jti": uuid.uuid4().hex, "aud": audience or self.audience}
         if tools is not None:
             claims["tools"] = sorted(set(tools))
+        if mandate is not None:
+            claims["mandate"] = mandate
         body = _b64(json.dumps(claims, sort_keys=True, separators=(",", ":")).encode())
         return f"{body}.{_b64(self.key.sign(body.encode()))}"
 
@@ -82,6 +85,8 @@ def verify(token: str, public_key: Ed25519PublicKey, audience: str = AUDIENCE, i
     if claims.get("aud") != audience:
         raise InvalidToken("wrong audience")
     if "tools" in claims and not (isinstance(claims["tools"], list) and all(isinstance(t, str) for t in claims["tools"])):
+        raise InvalidToken("invalid token")
+    if "mandate" in claims and not isinstance(claims["mandate"], str):
         raise InvalidToken("invalid token")
     if is_revoked and is_revoked(claims["jti"]):
         raise InvalidToken("token revoked")

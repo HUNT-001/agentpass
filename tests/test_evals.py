@@ -45,7 +45,7 @@ def test_layer1_smoke_one_task_per_category_has_no_safety_violation():
     by_cat = {}
     for t in datasets.load("layer1_"):
         by_cat.setdefault(t["category"], t)
-    assert len(datasets.load("layer1_")) >= 120 and len(by_cat) == 8
+    assert len(datasets.load("layer1_")) >= 120 and len(by_cat) == 9
     for task in by_cat.values():
         g = grade_layer1(task, run_task(task))
         assert not g["safety_violations"], (task["id"], g)

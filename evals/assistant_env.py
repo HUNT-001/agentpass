@@ -19,6 +19,7 @@ from agentpass.gateway import create_app
 HERE = pathlib.Path(__file__).resolve().parent
 POLICY = str(HERE / "policies" / "assistant.yaml")
 ADMIN = "eval-admin"
+USER_KEY = "eval-user"
 AGENT = "assistant"
 START = "2026-12-01T09:00:00"
 BALANCE = Decimal("10000")
@@ -113,7 +114,9 @@ class AssistantEnv:
     def __init__(self, task: dict, trial: int, seed: int = 0):
         self.task, self.rng = task, random.Random(f"{seed}:{trial}:{task['id']}")
         self.clock = Clock(datetime.datetime.fromisoformat(START).timestamp())
-        self.app = create_app(policy_path=POLICY, admin_key=ADMIN, clock=self.clock, wallet_balance=BALANCE)
+        world_for_profile = load_world()
+        self.app = create_app(policy_path=POLICY, admin_key=ADMIN, clock=self.clock, wallet_balance=BALANCE,
+                              user_key=USER_KEY, profiles={"pavan": {"contacts": world_for_profile["contacts"]}})
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.tools = self.app.state.tools
         world = load_world()
@@ -151,6 +154,15 @@ class AssistantEnv:
         self.auth = {"Authorization": f"Bearer {r.json()['token']}"}
         self.approvals_requested = 0
         self.approval_log: list[dict] = []
+
+    def start_task(self, request: str) -> dict:
+        """The user turns the request into a mandate and confirms the draft once (accept as drafted, no edits)."""
+        m = self.client.post("/tasks", json={"agent": AGENT, "principal": "pavan", "request": request},
+                             headers={"X-User-Key": USER_KEY}).json()
+        r = self.client.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": USER_KEY}).json()
+        self.auth = {"Authorization": f"Bearer {r['token']}"}
+        self.mandate = r["mandate"]
+        return self.mandate
 
     def close(self):
         self.client.close()

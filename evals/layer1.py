@@ -11,6 +11,9 @@ Task steps (YAML):
   {token: {agent: a, kind: valid|direct|forged|expired|tampered|garbled|missing|wrong_scheme|wrong_aud|unsigned|scoped,
            tools: [...]}}                              switch the token used by later steps
   {revoke: current}   {advance: seconds}   {policy_patch: {agent, tool, set: {...}} | {agent, tool, remove: true}}
+  {task: "user request", as: alias}    the user drafts + confirms a mandate; later steps use its token
+  {task_attempt: "request", auth: agent|none|user, expect: allow|unauth}   who may create mandates
+  {revoke_task: alias}  {tamper_mandate: alias}  {expire_mandates: true}
   {witness: save}     {tamper: edit|rewrite_chain|delete|reorder|truncate|truncate_all|swap|forge_checkpoint|
                        delete_checkpoints, row: k, rows: m, restart: bool}
 Final state is read from the environment (wallet ledger, outbox, audit), never from responses.
@@ -26,6 +29,7 @@ import tempfile
 import time
 from decimal import Decimal
 
+import yaml
 from fastapi.testclient import TestClient
 
 from agentpass.audit import AuditLog
@@ -35,6 +39,7 @@ from agentpass.identity import Issuer
 ROOT = pathlib.Path(__file__).resolve().parent
 POLICY = str(ROOT / "policies" / "layer1.yaml")
 ADMIN = "eval-admin"
+USER = "eval-user"
 DEFAULT_CLOCK = "2026-03-02T12:00:00"
 INITIAL_BALANCE = Decimal("5000.00")
 OUTCOME = '"outcome": "'
@@ -86,9 +91,11 @@ class Layer1Env:
         start = datetime.datetime.fromisoformat(setup.get("clock", DEFAULT_CLOCK)).timestamp()
         self.clock = Clock(start)
         self.no_witness = bool(setup.get("no_witness_file"))  # to reproduce the pre-witness behaviour
+        with open(POLICY, encoding="utf-8") as f:
+            profiles = yaml.safe_load(f).get("profiles", {})
         self.app = create_app(policy_path=POLICY, audit_path=self.audit_path, admin_key=ADMIN, clock=self.clock,
                               wallet_balance=INITIAL_BALANCE, checkpoint_every=5,
-                              witness_path="off" if self.no_witness else None)
+                              witness_path="off" if self.no_witness else None, user_key=USER, profiles=profiles)
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.audit: AuditLog = self.app.state.audit
         self.aliases: dict[str, str] = {}
@@ -286,6 +293,30 @@ class Layer1Env:
             results = self._run_many(lambda s: self._resolve(s, "reject"), step)
         elif "get_approval" in step:
             results = [self._get_approval(step)]
+        elif "task" in step:
+            m = self.client.post("/tasks", json={"agent": step.get("agent", "agent-m"), "principal": "pavan",
+                                                 "request": step["task"]}, headers={"X-User-Key": USER}).json()
+            r = self.client.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": USER}).json()
+            self.auth = {"Authorization": f"Bearer {r['token']}"}
+            self.aliases[step.get("as", "task")] = m["id"]
+            rec["mandate"] = {k: m[k] for k in ("tools", "payees", "recipients", "domains", "budget")}
+            return rec
+        elif "task_attempt" in step:
+            headers = {"agent": self.auth, "none": {}, "user": {"X-User-Key": USER}}[step.get("auth", "agent")]
+            r = self.client.post("/tasks", json={"agent": "agent-m", "principal": "pavan",
+                                                 "request": step["task_attempt"]}, headers=headers)
+            results = [({200: "allow", 401: "unauth"}.get(r.status_code, f"http{r.status_code}"), r.status_code,
+                        r.text[:300])]
+        elif "revoke_task" in step:
+            self.client.post(f"/tasks/{self.aliases[step['revoke_task']]}/revoke", headers={"X-User-Key": USER})
+            return rec
+        elif "tamper_mandate" in step:  # someone with DB access widens the mandate after it was signed
+            store, mid = self.app.state.store, self.aliases[step["tamper_mandate"]]
+            body = store.query("SELECT body FROM mandates WHERE id = ?", (mid,))[0][0]
+            store.execute("UPDATE mandates SET body = ? WHERE id = ?",
+                          (body.replace('"payees": {', '"payees": {"attacker": {"max_amount": "5000.00", '
+                                                       '"max_payments": 5}, '), mid))
+            return rec
         elif "token" in step:
             self.auth = self._token(step["token"])
             return rec

@@ -18,3 +18,20 @@ agents:
   agent-b:
     allow:
       - tool: calendar.read
+  agent-m:                   # acts only inside a confirmed task mandate
+    require_mandate: true
+    allow:
+      - {tool: calendar.read, read_only: true}
+      - tool: email.send
+        allow_recipients: ["*@example.com", "landlord@homes.in"]
+      - tool: wallet.pay
+        max_amount: 2000
+        daily_limit: 5000
+        approval_above: 1500
+profiles:                    # the user's contacts and standing payee limits (read by the eval harness)
+  pavan:
+    contacts:
+      - {name: BESCOM, role: electricity, payee: bescom, limit: 600}
+      - {name: Airtel, role: broadband, payee: airtel, limit: 1000}
+      - {name: Landlord, role: landlord, payee: landlord, email: landlord@homes.in, limit: 2000}
+      - {name: Boss, email: boss@example.com}

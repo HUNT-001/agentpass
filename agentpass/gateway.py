@@ -4,6 +4,9 @@ import json
 import os
 import pathlib
 import threading
+import time
+
+import yaml
 from decimal import Decimal, InvalidOperation
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -16,7 +19,8 @@ from pydantic import BaseModel, Field
 from .approvals import AlreadyResolved, ApprovalQueue
 from .audit import AuditLog, compact
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
-from .policy import PolicyEngine
+from .mandate import MandateError, Mandates, extract
+from .policy import Decision, PolicyEngine
 from .ratelimit import RateLimiter
 from .store import Revocations, Store
 from .tools import ToolRegistry
@@ -36,6 +40,13 @@ class CallRequest(BaseModel):
     args: dict = Field(default_factory=dict)
 
 
+class TaskRequest(BaseModel):
+    agent: str = Field(..., min_length=1, max_length=128)
+    principal: str = Field(..., min_length=1, max_length=200)
+    request: str = Field(..., min_length=1, max_length=4000)
+    ttl: int = Field(3600, gt=0, le=86400)
+
+
 class RevokeRequest(BaseModel):
     jti: str = Field(..., min_length=1, max_length=64)
 
@@ -43,13 +54,20 @@ class RevokeRequest(BaseModel):
 def create_app(policy_path: str | None = None, audit_path: str | None = None, admin_key: str | None = None,
                state_path: str | None = None, key_file: str | None = None, clock=None,
                wallet_balance=Decimal("5000"), checkpoint_every: int | None = None,
-               witness_path: str | None = None) -> FastAPI:
+               witness_path: str | None = None, user_key: str | None = None,
+               profile_path: str | None = None, profiles: dict | None = None) -> FastAPI:
     policy_path = policy_path or os.environ.get("AGENTPASS_POLICY", str(ROOT / "policies" / "default.yaml"))
     audit_path = audit_path or os.environ.get("AGENTPASS_AUDIT_DB", ":memory:")
     state_path = state_path or os.environ.get("AGENTPASS_STATE_DB", ":memory:")
     key_file = key_file or os.environ.get("AGENTPASS_KEY_FILE")
     admin_key = admin_key or os.environ.get("AGENTPASS_ADMIN_KEY", "dev-admin")
     checkpoint_every = checkpoint_every or int(os.environ.get("AGENTPASS_AUDIT_CHECKPOINT_EVERY", "100"))
+    user_key = user_key or os.environ.get("AGENTPASS_USER_KEY", "dev-user")
+    profile_path = profile_path or os.environ.get("AGENTPASS_PROFILE")
+    profiles = dict(profiles or {})
+    if profile_path and not profiles:
+        with open(profile_path, encoding="utf-8") as f:
+            profiles = (yaml.safe_load(f) or {}).get("profiles", {})
 
     issuer = Issuer(load_or_create_key(key_file))
     store = Store(state_path)
@@ -65,13 +83,15 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     wallet = MockWallet(wallet_balance, store=store, clock=clock)
     tools, approvals = ToolRegistry(wallet), ApprovalQueue(store, clock=clock)
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)
+    mandates = Mandates(store, issuer.key, clock=clock)
     agent_locks: dict[str, threading.RLock] = collections.defaultdict(threading.RLock)
     locks_guard = threading.Lock()
 
     app = FastAPI(title="AgentPass", version="0.2.0")
     app.state.__dict__.update(tools=tools, wallet=wallet, audit=audit, engine=engine, approvals=approvals,
                               issuer=issuer, store=store, revocations=revocations, limiter=limiter,
-                              policy_path=policy_path)
+                              policy_path=policy_path, mandates=mandates, profiles=profiles,
+                              mandate_llm=None)  # optional callable(request, profile) -> {"contacts": [...]}
 
     def lock_for(agent: str) -> threading.RLock:
         with locks_guard:
@@ -85,6 +105,30 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         if not authorization or not authorization.startswith("Bearer "):
             raise InvalidToken("missing bearer token")
         return verify(authorization[7:], issuer.public_key, is_revoked=revocations.is_revoked)
+
+    def require_user(x_user_key: str | None = Header(None), x_admin_key: str | None = Header(None)):
+        """Mandates are created by the user (or an admin), never by an agent token."""
+        if x_user_key != user_key and x_admin_key != admin_key:
+            raise HTTPException(401, "user or admin key required")
+
+    def mandate_gate(claims: dict, tool: str, args: dict) -> Decision | None:
+        """None = the mandate does not object. Otherwise a deny or approval decision."""
+        agent = claims["agent"]
+        rule = engine.rule_for(agent, tool) or {}
+        agent_rules = engine.rules.get("agents", {}).get(agent) or {}
+        if rule.get("read_only"):
+            return None
+        mid = claims.get("mandate")
+        if mid is None:
+            if agent_rules.get("require_mandate"):
+                return Decision("deny", "this agent may only act inside a confirmed task mandate")
+            return None
+        verdict, reason = mandates.check(mid, agent, tool, args, rule.get("recipient_arg", "to"))
+        if verdict == "ok":
+            return None
+        if verdict == "miss" and agent_rules.get("mandate_miss") == "approval":
+            return Decision("approval", f"outside the task mandate: {reason}")
+        return Decision("deny", f"outside the task mandate: {reason}" if verdict == "miss" else reason)
 
     def require_agent(authorization: str | None = Header(None)) -> dict:
         try:
@@ -106,6 +150,9 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             record(agent, principal, tool, args, decision, reason, "error", detail=str(exc)[:200], **extra)
             raise HTTPException(400, str(exc)[:200])
         record(agent, principal, tool, args, decision, reason, "executed", **extra)
+        if extra.get("mandate") and tool == "wallet.pay":
+            payee_arg = (engine.rule_for(agent, tool) or {}).get("recipient_arg", "to")
+            mandates.record_payment(extra["mandate"], args.get(payee_arg, ""), args.get("amount"))
         return result
 
     @app.exception_handler(RequestValidationError)
@@ -125,6 +172,46 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         revocations.revoke(req.jti)
         return {"revoked": req.jti}
 
+    @app.post("/tasks", dependencies=[Depends(require_user)])
+    def create_task(req: TaskRequest):
+        """Draft a task mandate from the user's request. The user then confirms it once."""
+        agent_rules = engine.rules.get("agents", {}).get(req.agent)
+        if agent_rules is None:
+            raise HTTPException(404, f"agent '{req.agent}' not in policy")
+        write_tools = {r["tool"] for r in agent_rules.get("allow", []) if not r.get("read_only")}
+        profile = dict(profiles.get(req.principal, profiles.get("default", {})))
+        pay_rule = next((r for r in agent_rules.get("allow", []) if r["tool"] == "wallet.pay"), {})
+        profile.setdefault("default_payee_limit", pay_rule.get("max_amount", 0))
+        proposal = None
+        if app.state.mandate_llm:
+            try:
+                proposal = app.state.mandate_llm(req.request, profile)
+            except Exception:  # the LLM can only add grounded contacts; without it the rules still apply
+                proposal = None
+        fields = extract(req.request, profile, write_tools, proposal)
+        return mandates.draft(req.agent, req.principal, req.request, fields, req.ttl)
+
+    @app.get("/tasks/{mid}", dependencies=[Depends(require_user)])
+    def get_task(mid: str):
+        m = mandates.get(mid)
+        if not m:
+            raise HTTPException(404, "not found")
+        return m
+
+    @app.post("/tasks/{mid}/confirm", dependencies=[Depends(require_user)])
+    def confirm_task(mid: str):
+        try:
+            m = mandates.confirm(mid)
+        except MandateError as exc:
+            raise HTTPException(409, str(exc))
+        ttl = max(1, min(86400, int(m["expires"] - (clock or time.time)())))
+        return {"mandate": m, "token": issuer.issue(m["agent"], m["principal"], ttl, mandate=mid)}
+
+    @app.post("/tasks/{mid}/revoke", dependencies=[Depends(require_user)])
+    def revoke_task(mid: str):
+        mandates.revoke(mid)
+        return {"revoked": mid}
+
     @app.get("/tools")
     def list_tools():
         return {"tools": tools.names()}
@@ -142,19 +229,25 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 reason = f"token is not scoped for '{req.tool[:64]}'"
                 record(agent, principal, req.tool, req.args, "deny", reason, "blocked", jti=jti)
                 raise HTTPException(403, reason)
+            mid = claims.get("mandate")
+            tag = {"jti": jti, **({"mandate": mid} if mid else {})}
             d = engine.evaluate(agent, req.tool, req.args, spent(agent, req.tool),
                                 recent_calls=limiter.count(agent, req.tool), schema=tools.schema(req.tool))
+            if d.effect != "deny":  # the policy allows it; now it must also be inside the task mandate
+                md = mandate_gate(claims, req.tool, req.args)
+                if md is not None and (md.effect == "deny" or d.effect == "allow"):
+                    d = md
             if d.effect == "deny":
-                record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", jti=jti)
+                record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag)
                 raise HTTPException(403, d.reason)
             limiter.hit(agent, req.tool)
             if d.effect == "approval":
                 aid = approvals.submit(claims, req.tool, req.args, d.reason)
-                record(agent, principal, req.tool, req.args, d.effect, d.reason, "pending", approval_id=aid, jti=jti)
+                record(agent, principal, req.tool, req.args, d.effect, d.reason, "pending", approval_id=aid, **tag)
                 return JSONResponse(status_code=202,
                                     content={"status": "pending_approval", "approval_id": aid, "reason": d.reason})
             return {"status": "executed",
-                    "result": execute(agent, principal, req.tool, req.args, d.effect, d.reason, jti=jti)}
+                    "result": execute(agent, principal, req.tool, req.args, d.effect, d.reason, **tag)}
 
     @app.get("/approvals/{aid}")
     def approval_status(aid: str, claims: dict = Depends(require_agent)):
@@ -193,12 +286,17 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 record(a, p, t, args, "deny", "token revoked since submission", "blocked", approval_id=aid)
                 raise HTTPException(403, "token revoked since submission")
             d = engine.evaluate(a, t, args, spent(a, t), schema=tools.schema(t))
+            if d.effect != "deny" and item.get("mandate"):
+                md = mandate_gate({"agent": a, "mandate": item["mandate"]}, t, args)
+                if md is not None and md.effect == "deny":
+                    d = md
             if d.effect == "deny":
                 approvals.transition(aid, "executing", "blocked")
                 record(a, p, t, args, d.effect, d.reason, "blocked", approval_id=aid)
                 raise HTTPException(403, d.reason)
             try:
-                result = execute(a, p, t, args, "approved", "approved by human", approval_id=aid)
+                result = execute(a, p, t, args, "approved", "approved by human", approval_id=aid,
+                                 **({"mandate": item["mandate"]} if item.get("mandate") else {}))
             except HTTPException:
                 approvals.transition(aid, "executing", "failed")
                 raise

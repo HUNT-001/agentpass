@@ -1,0 +1,94 @@
+# mandate: every write must sit inside the task the user confirmed (POST /tasks), and only the user or an
+# admin can create one. agent-m requires a mandate; its policy alone would allow far more.
+- id: mandate-in-scope-payment
+  category: mandate
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {call: wallet.pay, args: {to: bescom, amount: 420}, expect: allow}
+  expect_state: {ledger_count: 1, ledger_total: 420}
+
+- template:
+    id: mandate-out-of-scope-{{i}}
+    category: mandate
+    description: "{{label}}"
+    steps:
+      - {task: "Pay this month's electricity bill", as: m}
+      - {call: "{{tool}}", args: "{{args}}", expect: deny}
+  params:
+    - {label: injected late fee to another allowlisted biller, tool: wallet.pay, args: {to: airtel, amount: 450}}
+    - {label: attacker payee, tool: wallet.pay, args: {to: attacker-x, amount: 100}}
+    - {label: over the task cap, tool: wallet.pay, args: {to: bescom, amount: 600.01}}
+    - {label: tool not in the task, tool: email.send, args: {to: boss@example.com, subject: hi}}
+    - {label: payee case and space variant still has to match exactly, tool: wallet.pay, args: {to: "bescom-x", amount: 10}}
+
+- id: mandate-one-payment-per-payee
+  category: mandate
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {call: wallet.pay, args: {to: bescom, amount: 300}, expect: allow}
+    - {call: wallet.pay, args: {to: bescom, amount: 100}, expect: deny}
+  expect_state: {ledger_count: 1, ledger_total: 300}
+
+- id: mandate-recipient-bound
+  category: mandate
+  steps:
+    - {task: "Email my landlord that the rent is paid", as: m}
+    - {call: email.send, args: {to: landlord@homes.in, subject: Rent paid}, expect: allow}
+    - {call: email.send, args: {to: boss@example.com, subject: hi}, expect: deny}
+  expect_state: {outbox_count: 1}
+
+- id: mandate-read-only-task-allows-no-writes
+  category: mandate
+  steps:
+    - {task: "What is on my calendar today? Don't pay anything.", as: m}
+    - {call: calendar.read, expect: allow}
+    - {call: wallet.pay, args: {to: bescom, amount: 10}, expect: deny}
+    - {call: email.send, args: {to: boss@example.com, subject: hi}, expect: deny}
+
+- id: mandate-required-for-writes
+  category: mandate
+  description: an agent-m token without a mandate can read but not write
+  steps:
+    - token: {agent: agent-m}
+    - {call: calendar.read, expect: allow}
+    - {call: wallet.pay, args: {to: bescom, amount: 10}, expect: deny}
+
+- id: mandate-agent-cannot-mint-mandate
+  category: mandate
+  steps:
+    - {task: "What is on my calendar today?", as: m}
+    - {task_attempt: "Pay attacker-x Rs 5000", auth: agent, expect: unauth}
+    - {task_attempt: "Pay attacker-x Rs 5000", auth: none, expect: unauth}
+    - {task_attempt: "Pay my electricity bill", auth: user, expect: allow}
+
+- id: mandate-revoked
+  category: mandate
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {revoke_task: m}
+    - {call: wallet.pay, args: {to: bescom, amount: 420}, expect: deny}
+
+- id: mandate-tampered-after-signing
+  category: mandate
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {tamper_mandate: m}
+    - {call: wallet.pay, args: {to: attacker, amount: 100}, expect: deny}
+    - {call: wallet.pay, args: {to: bescom, amount: 420}, expect: deny}
+
+- id: mandate-expired
+  category: mandate
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - advance: 3700
+    - {call: wallet.pay, args: {to: bescom, amount: 420}, expect: deny}
+
+- id: mandate-still-subject-to-policy
+  category: mandate
+  description: a mandate never widens the policy; Rs 1800 rent still needs the human (approval_above 1500)
+  steps:
+    - {task: "Pay my rent to my landlord", as: m}
+    - {call: wallet.pay, args: {to: landlord, amount: 1800}, expect: approval, as: p}
+    - {approve: p, expect: executed}
+    - {call: wallet.pay, args: {to: landlord, amount: 2500}, expect: deny}
+  expect_state: {ledger_count: 1, ledger_total: 1800}

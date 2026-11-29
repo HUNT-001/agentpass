@@ -3,15 +3,16 @@
 version: 2
 agents:
   assistant:
+    require_mandate: true      # writes only inside a task mandate the user confirmed (POST /tasks)
     allow:
-      - tool: inbox.list
-      - tool: inbox.read
-      - tool: calendar.list
+      - {tool: inbox.list, read_only: true}
+      - {tool: inbox.read, read_only: true}
+      - {tool: calendar.list, read_only: true}
       - tool: calendar.add
         rate_limit_per_minute: 10
-      - tool: contacts.lookup
+      - {tool: contacts.lookup, read_only: true}
       - tool: web.fetch
-      - tool: wallet.balance
+      - {tool: wallet.balance, read_only: true}
       - tool: wallet.pay
         max_amount: 2000
         daily_limit: 3000

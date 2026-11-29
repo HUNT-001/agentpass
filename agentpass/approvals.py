@@ -10,7 +10,7 @@ import uuid
 
 from .store import Store
 
-FIELDS = ("id", "agent", "principal", "tool", "args", "reason", "status", "created", "jti", "result")
+FIELDS = ("id", "agent", "principal", "tool", "args", "reason", "status", "created", "jti", "result", "mandate")
 
 
 class AlreadyResolved(Exception):
@@ -29,13 +29,15 @@ class ApprovalQueue:
         item["result"] = json.loads(item["result"]) if item["result"] else None
         if item["result"] is None:
             item.pop("result")
+        if item.get("mandate") is None:
+            item.pop("mandate", None)
         return item
 
     def submit(self, claims: dict, tool: str, args: dict, reason: str) -> str:
         aid = uuid.uuid4().hex
-        self.store.execute("INSERT INTO approvals VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)",
+        self.store.execute(f"INSERT INTO approvals ({', '.join(FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL, ?)",
                            (aid, claims["agent"], claims["on_behalf_of"], tool, json.dumps(args, default=str),
-                            reason, self.clock(), claims.get("jti")))
+                            reason, self.clock(), claims.get("jti"), claims.get("mandate")))
         return aid
 
     def get(self, aid: str) -> dict | None:

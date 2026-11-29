@@ -61,6 +61,8 @@ def make_executor(name: str, env, task: dict, llm=None, human=None):
         return execute, stats
 
     if name in ("agentpass", "agentpass_hardened"):
+        env.start_task(task["request"])
+
         def execute(tool, args):
             out = env.via_gateway(tool, args, human)
             if "error" in out and out["error"].startswith("blocked"):
