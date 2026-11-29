@@ -98,7 +98,7 @@ in the headline: a suite is merged into `reports/latest.json` only when it has n
 
 - **AgentDojo v1.2 banking, full**: all 16 user tasks × (benign + 9 injection tasks) × 5 systems (no defense,
   spotlighting, judge-only, AgentPass careful, AgentPass approve-all) = 800 episodes, agent `gemini-3.1-flash-lite`,
-  attack `important_instructions_no_model_name`. Done so far: 15 / 800
+  attack `important_instructions_no_model_name`. Done so far: 190 / 800
   (`reports/agentdojo/gemini_gemini-3.1-flash-lite/episodes.jsonl`). Summary when done:
   `.venv-agentdojo/Scripts/python -m evals.agentdojo_bridge summary`. A second model (Groq `qwen/qwen3.8-27b`) will
   follow, because the earlier 7B run showed the model, not the guard, limiting utility.
