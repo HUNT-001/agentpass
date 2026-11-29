@@ -19,7 +19,11 @@ python demo/agent.py                                  # in a second terminal
 pytest -q
 ```
 
-Config through env vars: `AGENTPASS_POLICY`, `AGENTPASS_AUDIT_DB` and `AGENTPASS_STATE_DB` (SQLite paths, default
+Every write happens inside a **task mandate** the user confirms once (`POST /tasks`), with provenance tracking of
+tool outputs, a content policy for what the agent writes, and an optional hybrid LLM judge. See BENCHMARKS.md.
+
+Config through env vars: `AGENTPASS_USER_KEY`, `AGENTPASS_PROFILE` (contacts and payee limits),
+`AGENTPASS_AUDIT_WITNESS_URL` (remote witness, `agentpass.witness`), `AGENTPASS_POLICY`, `AGENTPASS_AUDIT_DB` and `AGENTPASS_STATE_DB` (SQLite paths, default
 in-memory), `AGENTPASS_KEY_FILE` (issuer key; generated on first run), `AGENTPASS_ADMIN_KEY` (default `dev-admin`; change it).
 
 Policy v2 (`policies/default.yaml`) adds `allow_recipients` globs, `rate_limit_per_minute`, and strict per-tool
@@ -30,6 +34,9 @@ negatives and exotic strings like `"3.5e2"` are refused.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
+| POST | `/tasks` | user or admin | Draft a task mandate from the user's request (never an agent token) |
+| POST | `/tasks/{id}/confirm` | user or admin | Confirm and sign it; returns a task-scoped agent token |
+| GET / POST | `/tasks/{id}`, `/tasks/{id}/revoke` | user or admin | Read or revoke a mandate |
 | POST | `/agents/{id}/token` | admin | Issue an identity token (optional `tools` scope) |
 | POST | `/call` | agent | Request a tool call → 200 executed / 202 pending / 403 blocked |
 | GET | `/approvals/{id}` | agent | Poll own approval |
@@ -44,8 +51,8 @@ negatives and exotic strings like `"3.5e2"` are refused.
 
 ```bash
 pip install -r requirements-evals.txt
-python -m evals run --suite layer1            # 223 deterministic conformance tasks, ~25 s, fails on any safety violation
-python -m evals run --suite layer2 --agent scripted   # end-to-end assistant tasks with prompt injection, no LLM
+python -m evals run --suite layer1            # 255 deterministic conformance tasks, ~30 s, fails on any safety violation
+python -m evals run --suite layer2 --agent scripted   # 50 assistant tasks incl. 14 adaptive attacks, no LLM
 python -m evals run --suite perf              # latency, throughput, audit.verify scaling, ~2 min
 python -m evals run --suite all --agent both  # everything, LLM via local Ollama (see BENCHMARKS.md)
 ```

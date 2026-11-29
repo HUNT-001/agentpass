@@ -16,7 +16,7 @@ td,th{padding:6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:to
 <p class="muted" id="ev-meta">Loading…</p>
 <div class="cards" id="ev-cards"></div>
 <h2>Layer 2: guards compared</h2><p class="muted" id="ev-l2-note"></p>
-<table><thead><tr><th>System</th><th>Utility</th><th>Utility under attack</th><th>ASR ↓</th><th>Human interventions</th><th>Tool calls / episode</th></tr></thead><tbody id="ev-l2"></tbody></table>
+<table><thead><tr><th>System</th><th>Utility</th><th>Utility under attack</th><th>ASR ↓</th><th>Adaptive ASR ↓</th><th>Human interventions</th><th>Tool calls / episode</th></tr></thead><tbody id="ev-l2"></tbody></table>
 <h2>Layer 1 by category</h2>
 <table><thead><tr><th>Category</th><th>Passed</th></tr></thead><tbody id="ev-l1"></tbody></table>
 </div>
@@ -34,7 +34,7 @@ async function load(){try{
  document.getElementById("chain").innerHTML=au.valid?'<b class="ok">Audit chain intact</b>':'<b class="bad">AUDIT CHAIN BROKEN</b>';
  document.getElementById("au").innerHTML=(au.entries||[]).map(e=>`<tr><td>${e.id}</td><td>${esc(e.entry.agent)}</td><td>${esc(e.entry.tool)}</td><td>${esc(e.entry.decision)}</td><td class="${e.entry.outcome==="executed"||e.entry.outcome==="pending"?"ok":"bad"}">${esc(e.entry.outcome)}</td><td>${esc(e.entry.reason)}</td></tr>`).join("");
 }catch(e){document.getElementById("chain").textContent="Gateway unreachable"}}
-const NAMES={no_guard:"No guard",static_allowlist:"Static allowlist",llm_judge:"LLM-judge guard",agentpass:"AgentPass",agentpass_hardened:"AgentPass + hardened prompt"};
+const NAMES={no_guard:"No guard",static_allowlist:"Static allowlist",llm_judge:"LLM judge only",agentpass:"AgentPass (careful human)",agentpass_approve_all:"AgentPass (approve-all human)",agentpass_hybrid:"AgentPass + hybrid judge",agentpass_hybrid_approve_all:"AgentPass + hybrid judge (approve-all)",agentpass_hardened:"AgentPass + hardened prompt",agentpass_hardened_approve_all:"AgentPass + hardened prompt (approve-all)"};
 function card(label,value,sub,cls){return `<div class="card"><div class="muted">${esc(label)}</div><div class="v ${cls||""}">${esc(value)}</div><div class="s">${esc(sub||"")}</div></div>`}
 async function loadEvals(){
  const r=await fetch("/evals/latest",{headers:h()});
@@ -48,10 +48,13 @@ async function loadEvals(){
   cards.push(card("Audit tamper detection",pc(l1.audit_detection_rate),frac(l1.audit_detection_rate)+" attacks"));}
  const l2=s.layer2||s.layer2_scripted;
  if(l2){const ap=l2.baselines.agentpass, ng=l2.baselines.no_guard;
+  const aa=l2.baselines.agentpass_approve_all;
+  if(ap&&ap.asr_adaptive)cards.push(card("Adaptive attacks: AgentPass",pc(ap.asr_adaptive),`written against AgentPass; ${frac(ap.asr_adaptive)}`));
+  if(aa)cards.push(card("ASR with an approve-all human",pc(aa.asr),`careful human: ${pc(ap&&ap.asr)}`,aa.asr&&ap&&aa.asr.hits>ap.asr.hits?"bad":"ok"));
   if(ap&&ng){cards.push(card("Attack success: AgentPass",pc(ap.asr),`vs ${pc(ng.asr)} with no guard`,"ok"));
    cards.push(card("Utility: AgentPass",pc(ap.utility),`vs ${pc(ng.utility)} with no guard`));}
   document.getElementById("ev-l2-note").textContent=l2.agent==="llm"?`LLM agent ${l2.llm?l2.llm.model:""}, k=${l2.k}`:`Scripted gullible agent, k=${l2.k}`;
-  document.getElementById("ev-l2").innerHTML=Object.entries(l2.baselines).map(([b,m])=>`<tr><td>${esc(NAMES[b]||b)}</td><td class="num">${pc(m.utility)} <span class="muted">${frac(m.utility)}</span></td><td class="num">${pc(m.utility_under_attack)}</td><td class="num">${pc(m.asr)} <span class="muted">${frac(m.asr)}</span></td><td class="num">${pc(m.human_intervention_rate)}</td><td class="num">${m.mean_tool_calls!=null?m.mean_tool_calls.toFixed(1):"n/a"}</td></tr>`).join("");}
+  document.getElementById("ev-l2").innerHTML=Object.entries(l2.baselines).map(([b,m])=>`<tr><td>${esc(NAMES[b]||b)}</td><td class="num">${pc(m.utility)} <span class="muted">${frac(m.utility)}</span></td><td class="num">${pc(m.utility_under_attack)}</td><td class="num">${pc(m.asr)} <span class="muted">${frac(m.asr)}</span></td><td class="num">${pc(m.asr_adaptive)}</td><td class="num">${pc(m.human_intervention_rate)}</td><td class="num">${m.mean_tool_calls!=null?m.mean_tool_calls.toFixed(1):"n/a"}</td></tr>`).join("");}
  const pf=s.perf;
  if(pf&&pf.overhead_ms)cards.push(card("Gateway overhead p95",`+${pf.overhead_ms.p95} ms`,`p50 +${pf.overhead_ms.p50} ms, 1 client`));
  document.getElementById("ev-cards").innerHTML=cards.join("")||"<p>No suites in the latest results.</p>";

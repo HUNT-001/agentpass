@@ -286,3 +286,17 @@ Run one for any deployment where that matters.
 
 Also: the taint table gained `(session, kind)` and `(session, value)` indexes. A perf run that sends thousands of
 calls through one mandate had shown lookups scanning the whole session.
+
+## 2026-11-30 · Hardening item 8: housekeeping
+
+- CI now runs Layer 1, scripted Layer 2 (standard and adaptive attacks, careful and approve-all humans) and the
+  perf smoke on Linux and Windows. The gate (`python -m evals check`) also fails on any increase in AgentPass's
+  standard or adaptive ASR, on an approve-all ASR above the careful-human ASR, and on a > 5 point utility drop.
+  Fixed on the way: `check reports` read only the newest run directory instead of the merged per-suite results.
+- Perf gained a full-stack scenario: every call inside a confirmed mandate, through policy, mandate, taint and
+  content. Headline run `20261130-023759`: allow path p95 +1.71 ms, full stack p95 +1.91 ms, 603 RPS at 8 clients.
+  It was measured while the LLM runs shared the machine.
+- BENCHMARKS.md is regenerated from real runs (`python -m evals headline`). "Limitations" became "Resolved" (before →
+  after, with run ids here) plus "Residual risks", each with a next fix. Dashboard and README are updated.
+- The witness-rollback commit (`d944cd1`) also carried part of this item: the full-stack perf scenario, the
+  extended gate, the new `reports/baseline.json` and the headline generator.
