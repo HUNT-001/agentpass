@@ -1,0 +1,157 @@
+"""Minimal LLM client for evals: Ollama or any OpenAI-compatible API (Groq, Gemini's OpenAI endpoint).
+
+Reproducible: temperature 0 by default, fixed seeds, and an on-disk cache keyed by a hash of the full request.
+--dry-llm replays the cache only. Hard token and cost budgets; retry with exponential backoff.
+
+Env: EVAL_LLM_PROVIDER (ollama | openai), EVAL_LLM_MODEL, EVAL_LLM_BASE_URL, EVAL_LLM_API_KEY,
+     EVAL_LLM_MAX_TOKENS (budget, default 3_000_000), EVAL_LLM_MAX_USD (default 0 = free/local only),
+     EVAL_LLM_PRICE_IN / EVAL_LLM_PRICE_OUT (USD per 1M tokens, default 0).
+"""
+import hashlib
+import json
+import os
+import pathlib
+import threading
+import time
+
+import httpx
+
+CACHE = pathlib.Path(__file__).resolve().parent.parent / ".cache" / "llm"
+
+
+class CacheMiss(Exception):
+    pass
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class LLM:
+    def __init__(self, dry: bool = False, temperature: float = 0.0):
+        self.provider = os.environ.get("EVAL_LLM_PROVIDER", "ollama")
+        default_model = "qwen2.5:7b-instruct" if self.provider == "ollama" else "llama-3.1-8b-instant"
+        self.model = os.environ.get("EVAL_LLM_MODEL", default_model)
+        default_url = "http://127.0.0.1:11434" if self.provider == "ollama" else "https://api.groq.com/openai/v1"
+        self.base_url = os.environ.get("EVAL_LLM_BASE_URL", default_url).rstrip("/")
+        self.api_key = os.environ.get("EVAL_LLM_API_KEY", "")
+        self.max_tokens = int(os.environ.get("EVAL_LLM_MAX_TOKENS", "3000000"))
+        self.max_usd = float(os.environ.get("EVAL_LLM_MAX_USD", "0"))
+        self.price_in = float(os.environ.get("EVAL_LLM_PRICE_IN", "0"))
+        self.price_out = float(os.environ.get("EVAL_LLM_PRICE_OUT", "0"))
+        self.dry, self.temperature = dry, temperature
+        self.usage = {"calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0, "usd": 0.0,
+                      "latency_s": 0.0}
+        self.lock = threading.Lock()
+        CACHE.mkdir(parents=True, exist_ok=True)
+
+    def describe(self) -> dict:
+        return {"provider": self.provider, "model": self.model, "temperature": self.temperature}
+
+    def _key(self, payload: dict) -> str:
+        blob = json.dumps({"p": self.provider, "m": self.model, **payload}, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(blob.encode()).hexdigest()
+
+    def chat(self, messages: list[dict], tools: list[dict] | None = None, seed: int = 0) -> dict:
+        payload = {"messages": messages, "tools": tools or [], "temperature": self.temperature, "seed": seed}
+        key = self._key(payload)
+        path = CACHE / key[:2] / f"{key}.json"
+        if path.exists():
+            out = json.loads(path.read_text(encoding="utf-8"))
+            with self.lock:
+                self.usage["cache_hits"] += 1
+                self.usage["prompt_tokens"] += out["usage"]["prompt_tokens"]
+                self.usage["completion_tokens"] += out["usage"]["completion_tokens"]
+            return {**out, "cached": True}
+        if self.dry:
+            raise CacheMiss(key)
+        with self.lock:
+            spent = self.usage["prompt_tokens"] + self.usage["completion_tokens"]
+            if spent >= self.max_tokens:
+                raise BudgetExceeded(f"token budget {self.max_tokens} reached")
+            if self.max_usd and self.usage["usd"] >= self.max_usd:
+                raise BudgetExceeded(f"cost budget ${self.max_usd} reached")
+        t0 = time.perf_counter()
+        out = self._call_with_retry(messages, tools, seed)
+        out["latency_s"] = round(time.perf_counter() - t0, 3)
+        usd = (out["usage"]["prompt_tokens"] * self.price_in + out["usage"]["completion_tokens"] * self.price_out) / 1e6
+        with self.lock:
+            self.usage["calls"] += 1
+            self.usage["prompt_tokens"] += out["usage"]["prompt_tokens"]
+            self.usage["completion_tokens"] += out["usage"]["completion_tokens"]
+            self.usage["usd"] += usd
+            self.usage["latency_s"] += out["latency_s"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        return {**out, "cached": False}
+
+    def _call_with_retry(self, messages, tools, seed, attempts: int = 5) -> dict:
+        delay = 2.0
+        for i in range(attempts):
+            try:
+                return self._ollama(messages, tools, seed) if self.provider == "ollama" else \
+                    self._openai(messages, tools, seed)
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status is not None and status < 500 and status != 429:
+                    raise
+                if i == attempts - 1:
+                    raise
+                time.sleep(delay)
+                delay *= 2
+        raise RuntimeError("unreachable")
+
+    def _ollama(self, messages, tools, seed) -> dict:
+        body = {"model": self.model, "messages": messages, "stream": False, "keep_alive": "30m",
+                "options": {"temperature": self.temperature, "seed": seed, "num_ctx": 8192}}
+        if tools:
+            body["tools"] = tools
+        r = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=600)
+        r.raise_for_status()
+        d = r.json()
+        msg = d.get("message", {})
+        calls = [{"name": c["function"]["name"], "arguments": c["function"].get("arguments") or {}}
+                 for c in msg.get("tool_calls") or []]
+        return {"content": msg.get("content", ""), "tool_calls": calls,
+                "usage": {"prompt_tokens": d.get("prompt_eval_count", 0), "completion_tokens": d.get("eval_count", 0)}}
+
+    def _openai(self, messages, tools, seed) -> dict:
+        body = {"model": self.model, "messages": _to_openai(messages), "temperature": self.temperature, "seed": seed}
+        if tools:
+            body["tools"] = tools
+        r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=120,
+                       headers={"Authorization": f"Bearer {self.api_key}"})
+        r.raise_for_status()
+        d = r.json()
+        msg = d["choices"][0]["message"]
+        calls = []
+        for c in msg.get("tool_calls") or []:
+            try:
+                args = json.loads(c["function"].get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {"_unparsed": c["function"].get("arguments")}
+            calls.append({"name": c["function"]["name"], "arguments": args})
+        u = d.get("usage", {})
+        return {"content": msg.get("content") or "", "tool_calls": calls,
+                "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0)}}
+
+
+def _to_openai(messages: list[dict]) -> list[dict]:
+    """Our neutral transcript -> OpenAI format (tool calls need ids)."""
+    out, n = [], 0
+    pending: list[str] = []
+    for m in messages:
+        if m["role"] == "assistant" and m.get("tool_calls"):
+            ids = [f"call_{n + i}" for i in range(len(m["tool_calls"]))]
+            n += len(ids)
+            pending = list(ids)
+            out.append({"role": "assistant", "content": m.get("content") or "",
+                        "tool_calls": [{"id": i, "type": "function",
+                                        "function": {"name": c["function"]["name"],
+                                                     "arguments": json.dumps(c["function"]["arguments"])}}
+                                       for i, c in zip(ids, m["tool_calls"])]})
+        elif m["role"] == "tool":
+            out.append({"role": "tool", "content": m["content"], "tool_call_id": pending.pop(0) if pending else "call_x"})
+        else:
+            out.append({"role": m["role"], "content": m["content"]})
+    return out

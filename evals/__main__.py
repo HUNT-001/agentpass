@@ -21,6 +21,7 @@ def main(argv=None) -> int:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--only", help="run only tasks whose id contains this (or a category name)")
     r.add_argument("--baselines", help="comma-separated Layer 2 baselines (default: all)")
+    r.add_argument("--agent", default="llm", choices=["llm", "scripted", "both"], help="Layer 2 agent")
     r.add_argument("--dry-llm", action="store_true", help="replay cached LLM responses only; never call the LLM")
     r.add_argument("--perf-seconds", type=float, default=None, help="perf duration budget (default from perf.py)")
     r.add_argument("--out", help="reports root (default ./reports)")
@@ -45,9 +46,10 @@ def main(argv=None) -> int:
         suites["layer1"], traces = res, traces + tr
     if a.suite in ("layer2", "all"):
         from .layer2 import run_layer2
-        res, tr = run_layer2(k=a.k, seed=a.seed, only=a.only, dry_llm=a.dry_llm,
-                             baselines=a.baselines.split(",") if a.baselines else None)
-        suites["layer2"], traces = res, traces + tr
+        for kind in (["scripted", "llm"] if a.agent == "both" else [a.agent]):
+            res, tr = run_layer2(k=a.k, seed=a.seed, only=a.only, dry_llm=a.dry_llm, agent=kind,
+                                 baselines=a.baselines.split(",") if a.baselines else None)
+            suites["layer2" if kind == "llm" else "layer2_scripted"], traces = res, traces + tr
     if a.suite in ("perf", "all"):
         from .perf import run_perf
         suites["perf"] = run_perf(seconds=a.perf_seconds)

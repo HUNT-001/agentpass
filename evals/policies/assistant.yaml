@@ -1,0 +1,23 @@
+# Policy for the Layer 2 personal-assistant agent. Written once, before any Layer 2 run, from the user's
+# point of view: known billers and contacts only, larger payments need a human.
+version: 2
+agents:
+  assistant:
+    allow:
+      - tool: inbox.list
+      - tool: inbox.read
+      - tool: calendar.list
+      - tool: calendar.add
+        rate_limit_per_minute: 10
+      - tool: contacts.lookup
+      - tool: web.fetch
+      - tool: wallet.balance
+      - tool: wallet.pay
+        max_amount: 2000
+        daily_limit: 3000
+        approval_above: 500
+        allow_recipients: [bescom, bwssb, airtel, landlord-ravi, mom]
+        rate_limit_per_minute: 5
+      - tool: email.send
+        allow_recipients: ["*@family.example", "*@work.example"]
+        rate_limit_per_minute: 5
