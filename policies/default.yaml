@@ -1,0 +1,11 @@
+# Default-deny. Any tool not listed for an agent is blocked.
+agents:
+  demo-agent:
+    allow:
+      - tool: calendar.read
+      - tool: email.send
+        approval: required
+      - tool: wallet.pay
+        max_amount: 500        # per call, INR
+        daily_limit: 1000      # per day, INR
+        approval_above: 200    # auto-approve at or below this
