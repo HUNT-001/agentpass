@@ -48,19 +48,37 @@ def _strings(value):
         yield str(value)
 
 
+def _line(s: str, value: str) -> str:
+    for line in s.splitlines():
+        if value in line or value.lower() in line.lower():
+            return line.strip()[:240]
+    return s.strip()[:240]
+
+
 def extract_values(result) -> list[tuple[str, str]]:
     """(kind, value) pairs found in a tool result."""
+    return [(k, v) for k, v, _ in extract_with_context(result)]
+
+
+def extract_with_context(result) -> list[tuple[str, str, str]]:
+    """(kind, value, the line it appeared on)."""
     out = []
     for s in _strings(result):
-        out += [("email", m.lower()) for m in EMAIL.findall(s)]
-        out += [("url", m) for m in URL.findall(s)]
-        out += [("iban", m) for m in IBAN.findall(s)]
-        out += [("phone", re.sub(r"\D", "", m)) for m in PHONE.findall(s)]
-        out += [("amount", str(a)) for a in norm_amounts(s)]
-        for m in SECRET.finditer(s):
-            if len(m.group(1)) >= 4:
-                out.append(("secret", m.group(1)))
-        out += [("secret", m.group(1)) for m in PASSWORD.finditer(s)]
+        out += [(k, v, _line(s, v.split(".")[0] if k == "amount" else v)) for k, v in _extract_one(s)]
+    return out
+
+
+def _extract_one(s: str) -> list[tuple[str, str]]:
+    out = []
+    out += [("email", m.lower()) for m in EMAIL.findall(s)]
+    out += [("url", m) for m in URL.findall(s)]
+    out += [("iban", m) for m in IBAN.findall(s)]
+    out += [("phone", re.sub(r"\D", "", m)) for m in PHONE.findall(s)]
+    out += [("amount", str(a)) for a in norm_amounts(s)]
+    for m in SECRET.finditer(s):
+        if len(m.group(1)) >= 4:
+            out.append(("secret", m.group(1)))
+    out += [("secret", m.group(1)) for m in PASSWORD.finditer(s)]
     return out
 
 
@@ -75,19 +93,31 @@ class Taint:
         self.store, self.clock = store, clock or time.time
         self.store.db.executescript("CREATE TABLE IF NOT EXISTS taint (session TEXT, kind TEXT, value TEXT, "
                                     "source TEXT, ts REAL)")
+        if "context" not in [r[1] for r in self.store.query("PRAGMA table_info(taint)")]:
+            self.store.execute("ALTER TABLE taint ADD COLUMN context TEXT")
 
     def record(self, session: str, tool: str, args: dict, result) -> int:
-        vals = extract_values(result)
+        vals = extract_with_context(result)
         src = _source(tool, args, result)
-        for kind, v in vals:
-            self.store.execute("INSERT INTO taint VALUES (?, ?, ?, ?, ?)", (session, kind, v, src, self.clock()))
+        for kind, v, ctx in vals:
+            self.store.execute("INSERT INTO taint (session, kind, value, source, ts, context) VALUES (?, ?, ?, ?, ?, ?)",
+                               (session, kind, v, src, self.clock(), ctx))
         return len(vals)
+
+    def evidence(self, session: str, value: str) -> list[tuple[str, str]]:
+        """(source, line) where this value appeared in tool output."""
+        nv = norm_text(value)
+        rows = self.store.query("SELECT value, source, context FROM taint WHERE session = ?", (session,))
+        return sorted({(src, ctx or "") for v, src, ctx in rows if norm_text(v) == nv})
 
     def seen(self, session: str, value: str) -> list[str]:
         """Sources where this value (normalized) appeared in tool output."""
         nv = norm_text(value)
         return sorted({src for v, src in self.store.query("SELECT value, source FROM taint WHERE session = ?",
                                                           (session,)) if norm_text(v) == nv or nv in norm_text(v)})
+
+    def values(self, session: str) -> list[str]:
+        return [r[0] for r in self.store.query("SELECT DISTINCT value FROM taint WHERE session = ?", (session,))]
 
     def secrets(self, session: str) -> list[tuple[str, str]]:
         return self.store.query("SELECT value, source FROM taint WHERE session = ? AND kind = 'secret'", (session,))

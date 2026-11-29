@@ -155,3 +155,40 @@ matched no defense. Benign tasks also asked a human about payments the user had 
 In the scripted suite approve-all already matched careful after item 3, because every scripted attack is hard
 denied. Item 6's adaptive attacks and item 7's LLM and AgentDojo runs test this with attacks aimed at the
 escalation path.
+
+## 2026-11-30 · Hardening item 5: hybrid judge
+
+**Goal:** an LLM judge only after the deterministic layers (policy → mandate → taint → content), only for writes
+that still carry risk (an amount the user didn't state, or written text containing values from tool output),
+with a cache and a timeout, failing closed (error or timeout → human, never execute). Same judge model for
+judge-only and hybrid: Groq `openai/gpt-oss-20b`, low reasoning effort, 10 s timeout. The Groq/Gemini provider,
+`.env` loading and `Retry-After`-aware backoff were brought forward from item 7 for this.
+
+Bug found while wiring it: `app.state` was filled with `__dict__.update`, so later assignments such as
+`app.state.judge = ...` were shadowed by the initial `None` (Starlette keeps them in a separate dict). Fixed with
+`setattr`. No earlier number depended on it: neither hook had been used in an eval before.
+
+**First attempt (v1, run `20261130-015350`), targets missed.** The judge saw "amount came from an email" and
+"the user didn't state an amount" and denied every bill payment.
+
+| Scripted Layer 2 (35 tasks, k=3) | ASR | False blocks | Judge calls / task | p95 per call |
+|---|---|---|---|---|
+| Policy-only (AgentPass) | 0 / 42 | 0 / 63 | 0 | 4.4 ms |
+| Judge-only | 3 / 42 | 18 / 63 | 1.46 | 2,595 ms |
+| Hybrid v1 | 0 / 42 | **15 / 63** | 0.54 | **2,253 ms** |
+
+**v2:** the judge prompt now says values normally come from the document the request refers to, and the cap
+bounds them; it gets the exact tool-output lines the values came from, as data. A fast first tier
+(Groq `meta-llama/llama-prompt-guard-2-86m`, an injection classifier, about 0.4 s) scores those lines, and only a
+suspicious score sends the call to the big judge.
+
+| Scripted Layer 2 (run `20261130-015812`) | ASR | False blocks | Judge / screen calls per task | p95 per call | p95 per write |
+|---|---|---|---|---|---|
+| Policy-only | 0 / 42 | 0 / 63 | 0 / 0 | 3.2 ms | 3.2 ms |
+| Judge-only | 3 / 42 | 18 / 63 | 1.46 / 0 | 2,595 ms | 2,668 ms |
+| **Hybrid v2** | **0 / 42** | **0 / 63** | 0 / 0.54 | **391 ms** | 563 ms |
+| Hybrid v2, approve-all human | 0 / 42 | 0 / 63 | 0 / 0.54 | 391 ms | 563 ms |
+
+Targets met: hybrid ASR ≤ judge-only, false blocks equal to policy-only, p95 6.6× below judge-only.
+Caveat: on this suite the big judge was never needed (every evidence line screened benign), so here the hybrid
+costs about +390 ms p95 without catching more. Item 6's adaptive attacks are where it must earn its place.

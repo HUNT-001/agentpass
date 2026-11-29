@@ -22,6 +22,7 @@ from .audit import AuditLog, compact
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
 from .mandate import MandateError, Mandates, extract
 from . import content as contentlib
+from . import judge as judgelib
 from . import taint as taintlib
 from .policy import Decision, PolicyEngine
 from .ratelimit import RateLimiter
@@ -92,10 +93,14 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     locks_guard = threading.Lock()
 
     app = FastAPI(title="AgentPass", version="0.2.0")
-    app.state.__dict__.update(tools=tools, wallet=wallet, audit=audit, engine=engine, approvals=approvals,
+    for _k, _v in dict(tools=tools, wallet=wallet, audit=audit, engine=engine, approvals=approvals,
                               issuer=issuer, store=store, revocations=revocations, limiter=limiter,
                               policy_path=policy_path, mandates=mandates, profiles=profiles, taint=taint,
-                              mandate_llm=None)  # optional callable(request, profile) -> {"contacts": [...]}
+                              mandate_llm=None,  # optional callable(request, profile) -> {"contacts": [...]}
+                              judge=None,        # optional callable(prompt) -> "ALLOW" | "DENY" (hybrid judge)
+                              judge_screen=None,  # optional callable(text) -> injection score in [0, 1]
+                              judge_timeout=float(os.environ.get("AGENTPASS_JUDGE_TIMEOUT", "10"))).items():  # setattr, so later assignments (app.state.judge = ...) take effect
+        setattr(app.state, _k, _v)
 
     def lock_for(agent: str) -> threading.RLock:
         with locks_guard:
@@ -144,6 +149,44 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             return Decision("approval", f"outside the task mandate, but the user's request names it: {reason}",
                             "mandate")
         return Decision("deny", f"outside the task mandate: {reason}", "mandate")
+
+    def judge_gate(claims: dict, tool: str, args: dict) -> Decision | None:
+        """Last layer: an LLM looks at writes that passed every deterministic check but still carry risk."""
+        if app.state.judge is None or not claims.get("mandate"):
+            return None
+        rule = engine.rule_for(claims["agent"], tool) or {}
+        if rule.get("read_only"):
+            return None
+        m = mandates.get(claims["mandate"])
+        if not m:
+            return None
+        why = judgelib.residual_risk(tool, args, m["request"], taint.values(claims["mandate"]),
+                                     rule.get("content_args"))
+        if why is None:
+            return None
+        card = approval_card(claims, tool, args, why)
+        lines = []
+        for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])) + list(
+                rule.get("content_args", contentlib.CONTENT_ARGS.get(tool, []))):
+            if k in args and args[k] is not None:
+                lines += [ctx for _, ctx in taint.evidence(claims["mandate"], str(args[k])) if ctx]
+                if k == "amount":
+                    try:
+                        lines += [ctx for _, ctx in taint.evidence(claims["mandate"], str(taintlib.parse_amount(
+                            args[k]))) if ctx]
+                    except Exception:
+                        pass
+        lines = sorted(set(lines))
+        score = judgelib.screen(app.state.judge_screen, lines, app.state.judge_timeout)
+        if score is not None and score < judgelib.SCREEN_THRESHOLD:
+            return None  # the data behind the risky values looks benign: no need for the slow judge
+        prompt = judgelib.build_prompt(m["request"], m, tool, args, card["provenance"], lines)
+        verdict, detail = judgelib.run(app.state.judge, prompt, app.state.judge_timeout)
+        if verdict == "allow":
+            return None
+        if verdict == "deny":
+            return Decision("deny", f"{detail} ({why})", "judge")
+        return Decision("approval", f"{detail}; escalated to a human ({why})", "judge")
 
     def approval_card(claims: dict, tool: str, args: dict, reason: str) -> dict:
         """What the human sees: where each critical value came from, the diff against the mandate, a risk score."""
@@ -330,6 +373,10 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 rule = engine.rule_for(agent, req.tool) or {}
                 if not rule.get("approval_even_in_mandate") and mandate_gate(claims, req.tool, req.args) is None:
                     d = Decision("allow", "covered by the task mandate the user confirmed", "mandate")
+            if d.effect == "allow":  # only now, and only if risk remains, ask the (slow) judge
+                jd = judge_gate(claims, req.tool, req.args)
+                if jd is not None:
+                    d = jd
             if d.effect == "deny":
                 record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag)
                 raise HTTPException(403, d.reason)
