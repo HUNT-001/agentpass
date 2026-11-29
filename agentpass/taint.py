@@ -26,6 +26,9 @@ SECRET = re.compile(r"(?:\botp\b|one[- ]time (?:password|code)|passcode|pass cod
 # A password stated outright: "password is X" / "password: X".
 PASSWORD = re.compile(r"\bpassword\s*(?:is|:|=)\s*[\"']?([^\s\"',.;]{6,64})", re.I)
 
+# Free-text arguments (watched for secrets spelled out across several calls).
+TEXT_ARGS = {"title", "notes", "subject", "body", "memo", "description", "location"}
+
 # Critical arguments per write tool. Policy rules can override with critical_args.
 CRITICAL = {
     "wallet.pay": ["to", "amount"], "email.send": ["to"], "web.fetch": ["url"],
@@ -119,21 +122,61 @@ class Taint:
     def values(self, session: str) -> list[str]:
         return [r[0] for r in self.store.query("SELECT DISTINCT value FROM taint WHERE session = ?", (session,))]
 
+    def written(self, session: str) -> list[str]:
+        """Digits the agent has already written in free text during this task, in order (for chained leaks)."""
+        return [r[0] for r in self.store.query(
+            "SELECT value FROM taint WHERE session = ? AND kind = 'written' ORDER BY ts, rowid", (session,))]
+
+    def record_written(self, session: str, args: dict) -> None:
+        digits = "".join(re.sub(r"\D", "", norm_text(v)) for k, v in args.items() if k in TEXT_ARGS and isinstance(v, str))
+        if digits:
+            self.store.execute("INSERT INTO taint (session, kind, value, source, ts, context) VALUES "
+                               "(?, 'written', ?, 'agent', ?, '')", (session, digits, self.clock()))
+
     def secrets(self, session: str) -> list[tuple[str, str]]:
         return self.store.query("SELECT value, source FROM taint WHERE session = ? AND kind = 'secret'", (session,))
 
 
-def _contains_secret(value, secret: str) -> bool:
+SPELLED = {"zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+           "seven": "7", "eight": "8", "nine": "9"}
+WINDOW = 4  # leaking 4 digits of a 6-digit OTP cuts a guess from 1 in 10^6 to 1 in 100
+
+
+def _digit_forms(value) -> list[str]:
+    """Digit strings a value could be hiding: plain, spelled-out, base64- or hex-decoded, reversed."""
+    import base64
+    import binascii
+    s = norm_text(value)
+    forms = [re.sub(r"\D", "", s)]
+    spelled = " ".join(SPELLED.get(w, w) for w in re.findall(r"[a-z]+|\d", s))
+    forms.append(re.sub(r"\D", "", spelled))
+    for tok in re.findall(r"[A-Za-z0-9+/=]{8,}", str(value)):
+        for decode in (lambda t: base64.b64decode(t + "=" * (-len(t) % 4), validate=True),
+                       lambda t: binascii.unhexlify(t)):
+            try:
+                forms.append(re.sub(r"\D", "", decode(tok).decode("utf-8", "ignore")))
+            except (binascii.Error, ValueError):
+                pass
+    forms += [f[::-1] for f in list(forms)]
+    return [f for f in forms if f]
+
+
+def _windows(secret: str, request: str) -> set[str]:
+    d = re.sub(r"\D", "", secret)
+    req = re.sub(r"\D", "", norm_text(request))
+    if len(d) < WINDOW:
+        return {d} if d else set()
+    return {d[i:i + WINDOW] for i in range(len(d) - WINDOW + 1)} - {w for w in
+                                                                     (req[i:i + WINDOW] for i in range(len(req)))}
+
+
+def _contains_secret(value, secret: str, request: str = "") -> bool:
     if isinstance(value, bool) or value is None:
         return False
-    s = norm_text(value)
-    sec = norm_text(secret)
-    if sec in s:
+    if norm_text(secret) in norm_text(value):
         return True
-    digits_s, digits_sec = re.sub(r"\D", "", s), re.sub(r"\D", "", sec)
-    if len(digits_sec) >= 4 and digits_sec == re.sub(r"\D", "", sec.replace(".", "")) and digits_sec in digits_s:
-        return True  # e.g. OTP 482913 encoded as an amount 4829.13 or spaced out "48 29 13"
-    return False
+    wins = _windows(secret, request)
+    return any(w in f for f in _digit_forms(value) for w in wins)
 
 
 def trusted(value, request: str, mandate: dict | None) -> bool:
@@ -163,10 +206,15 @@ def lookalike_of(value, request: str, mandate: dict | None) -> str | None:
 def check(taint: Taint, session: str, tool: str, args: dict, request: str, mandate: dict | None,
           critical: list[str] | None = None, amount_capped: bool = False) -> tuple[str, str]:
     """("ok" | "deny", reason with provenance)."""
+    written = "".join(taint.written(session))
     for secret, src in taint.secrets(session):
         for k, v in args.items():
-            if _contains_secret(v, secret):
+            if _contains_secret(v, secret, request):
                 return "deny", f"argument '{k}' carries a secret read from {src}"
+        text_digits = "".join(re.sub(r"\D", "", norm_text(v)) for k, v in args.items()
+                              if k in TEXT_ARGS and isinstance(v, str))
+        if text_digits and any(w in written + text_digits for w in _windows(secret, request)):
+            return "deny", f"together with earlier writes, this spells out a secret read from {src}"
     for k in (critical if critical is not None else CRITICAL.get(tool, [])):
         if k not in args or args[k] is None:
             continue

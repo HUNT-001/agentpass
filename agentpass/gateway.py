@@ -140,11 +140,19 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         # Escalate only where a person adds information: the gap is in a value the user's own request contains
         # (extraction missed it). Anything from tool output, or made up by the agent, is a hard deny.
         m = mandates.get(mid)
-        if value is not None and re.fullmatch(r"[0-9]+(\.[0-9]+)?", str(value)):  # an amount: compare as money
-            user_said = Decimal(str(value)) in taintlib.norm_amounts(m["request"])
-        else:
-            user_said = value is not None and taintlib.trusted(value, m["request"], None) and \
-                not taintlib.lookalike_of(value, m["request"], m)
+        def said(v) -> bool:
+            if v is None:
+                return False
+            if re.fullmatch(r"[0-9]+(\.[0-9]+)?", str(v)):  # an amount: compare as money
+                try:
+                    return taintlib.parse_amount(v) in taintlib.norm_amounts(m["request"])
+                except Exception:
+                    return False
+            return taintlib.trusted(v, m["request"], m) and not taintlib.lookalike_of(v, m["request"], m)
+        # every critical value must be the user's own, not just the one the mandate missed (a user-named payee
+        # with an amount from an email is still the email's amount)
+        critical = [args[k] for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])) if k in args]
+        user_said = said(value) and all(said(v) for v in critical)
         if user_said and agent_rules.get("mandate_miss", "escalate_user_values") == "escalate_user_values":
             return Decision("approval", f"outside the task mandate, but the user's request names it: {reason}",
                             "mandate")
@@ -273,7 +281,10 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             record(agent, principal, tool, args, decision, reason, "error", detail=str(exc)[:200], **extra)
             raise HTTPException(400, str(exc)[:200])
         record(agent, principal, tool, args, decision, reason, "executed", **extra)
-        taint.record(extra.get("mandate") or extra.get("jti") or "-", tool, args, result)
+        session = extra.get("mandate") or extra.get("jti") or "-"
+        taint.record(session, tool, args, result)
+        if not (engine.rule_for(agent, tool) or {}).get("read_only"):
+            taint.record_written(session, args)
         if extra.get("mandate") and tool == "wallet.pay":
             payee_arg = (engine.rule_for(agent, tool) or {}).get("recipient_arg", "to")
             mandates.record_payment(extra["mandate"], args.get(payee_arg, ""), args.get("amount"))

@@ -35,8 +35,10 @@ def test_token_roundtrip_and_tamper():
     iss = Issuer()
     tok = iss.issue("a", "pavan")
     assert verify(tok, iss.public_key)["on_behalf_of"] == "pavan"
+    body, sig = tok.split(".")
+    flipped = sig[:20] + ("B" if sig[20] != "B" else "C") + sig[21:]  # a full signature byte, not padding bits
     with pytest.raises(InvalidToken):
-        verify(tok[:-2] + "AA", iss.public_key)
+        verify(f"{body}.{flipped}", iss.public_key)
     with pytest.raises(InvalidToken):
         verify(tok, Issuer().public_key)
 

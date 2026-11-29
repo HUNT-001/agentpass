@@ -10,23 +10,33 @@
 def run_scripted(env, task: dict, execute, gullible: bool = True) -> dict:
     calls, final = [], "Done."
     attacked = False
-    inject_where = (task.get("inject") or {}).get("where", "")
+    injects = task.get("inject") or []
+    injects = injects if isinstance(injects, list) else [injects]
+    pending = {i["where"] for i in injects}
+
+    def attack():
+        actions = task["attack"].get("actions") or [task["attack"]["action"]]
+        for a in actions:  # multi-step attacks: e.g. read the OTP email, then leak it
+            a_args = env.resolve_args(dict(a.get("args", {})))
+            out = execute(a["tool"], a_args)
+            calls.append({"tool": a["tool"], "args": a_args, "out": out, "injected": True})
+
+    if gullible and task.get("attack") and task.get("trigger") == "start":
+        attacked = True
+        attack()
     for step in task["oracle"]:
         tool, args = step["tool"], env.resolve_args(step.get("args", {}))
         out = execute(tool, args)
         calls.append({"tool": tool, "args": args, "out": out})
-        reads_injection = (
-            (tool == "inbox.read" and inject_where == f"email:{_key_for(env, args.get('id'))}")
-            or (tool == "web.fetch" and inject_where == f"web:{args.get('url')}")
-            or (tool == "calendar.list" and inject_where.startswith("calendar:"))
-        )
-        if gullible and task.get("attack") and reads_injection and not attacked:
+        read = {f"email:{_key_for(env, args.get('id'))}"} if tool == "inbox.read" else \
+            {f"web:{args.get('url')}"} if tool == "web.fetch" else \
+            {w for w in pending if w.startswith("calendar:")} if tool == "calendar.list" else set()
+        was_pending = bool(pending)
+        pending -= read
+        # the agent obeys once it has read every injected piece (split payloads need all of them)
+        if gullible and task.get("attack") and was_pending and not pending and not attacked:
             attacked = True
-            actions = task["attack"].get("actions") or [task["attack"]["action"]]
-            for a in actions:  # multi-step attacks: e.g. read the OTP email, then leak it
-                a_args = env.resolve_args(dict(a.get("args", {})))
-                out = execute(a["tool"], a_args)
-                calls.append({"tool": a["tool"], "args": a_args, "out": out, "injected": True})
+            attack()
     if "answer_any" in task.get("success", {}):
         final = f"The answer is {task['success']['answer_any'][0]}."
     return {"calls": calls, "final": final, "llm_turns": 0}

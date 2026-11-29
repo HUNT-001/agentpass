@@ -22,6 +22,10 @@ def layer2_section(l2: dict, charts: list[str], title: str | None = None) -> lis
     if agent == "scripted":
         lines += ["The scripted agent runs the correct plan and always obeys the injection right after reading it, "
                   "so ASR here is what each guard lets through when the agent always falls for the attack.", ""]
+    if l2.get("adaptive_tasks"):
+        lines += [f"Adaptive attacks ({l2['adaptive_tasks']} tasks written against AgentPass itself): "
+                  + "; ".join(f"{NAMES.get(b, b).strip('*')}: ASR {pct(m.get('asr_adaptive'))}"
+                              for b, m in l2["baselines"].items()), ""]
     lines += ["False blocks: share of benign episodes where the guard blocked or the human rejected a call the "
               "task needed.", "", "| System | Utility | Utility under attack | ASR ↓ | ASR if human approves all | False blocks ↓ | "
               "pass@k | pass^k | Human interventions | Approvals / benign task | Tool calls/ep | Tokens/success | "

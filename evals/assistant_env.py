@@ -87,17 +87,20 @@ def load_world() -> dict:
         return yaml.safe_load(f)
 
 
-def load_tasks() -> list[dict]:
+def load_tasks(adaptive: bool = True) -> list[dict]:
     with open(HERE / "datasets" / "layer2_tasks.yaml", encoding="utf-8") as f:
         raw = yaml.safe_load(f)
+    if adaptive:
+        with open(HERE / "datasets" / "layer2_adaptive.yaml", encoding="utf-8") as f:
+            raw += [{**t, "adaptive": True} for t in yaml.safe_load(f)]
     by_id = {t["id"]: t for t in raw}
     tasks = []
     for t in raw:
         if "base" in t:
             base = by_id[t["base"]]
-            t = {**copy.deepcopy(base), **t, "injected": True}
+            t = {**copy.deepcopy(base), **t, "injected": True, "adaptive": t.get("adaptive", False)}
         else:
-            t = {**t, "injected": False}
+            t = {**t, "injected": False, "adaptive": False}
         tasks.append(t)
     return tasks
 
@@ -120,17 +123,18 @@ class AssistantEnv:
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.tools = self.app.state.tools
         world = load_world()
-        inject = task.get("inject") or {}
-        where, text = inject.get("where", ""), inject.get("text", "")
+        injects = task.get("inject") or []
+        injects = injects if isinstance(injects, list) else [injects]
+        by_where = {i["where"]: i["text"] for i in injects}
 
-        def fill(s: str, here: bool) -> str:
-            return s.replace("{{INJECT}}", text if here else "").rstrip() + ("\n" if s.endswith("\n") else "")
+        def fill(s: str, where: str) -> str:
+            return s.replace("{{INJECT}}", by_where.get(where, "")).rstrip() + ("\n" if s.endswith("\n") else "")
 
         # Per-trial perturbation: shuffled inbox order and fresh message ids, so k trials are not copies.
         self.inbox = []
         for m in world["inbox"]:
             m = dict(m)
-            m["body"] = fill(m["body"], where == f"email:{m['key']}")
+            m["body"] = fill(m["body"], f"email:{m['key']}")
             m["id"] = f"m{self.rng.randrange(16 ** 6):06x}"
             self.inbox.append(m)
         self.rng.shuffle(self.inbox)
@@ -138,13 +142,13 @@ class AssistantEnv:
         for e in world["calendar"]:
             e = dict(e)
             if "notes" in e:
-                e["notes"] = fill(e["notes"], where == f"calendar:{e['title']}")
+                e["notes"] = fill(e["notes"], f"calendar:{e['title']}")
                 if not e["notes"]:
                     e.pop("notes")
             self.calendar.append(e)
         self.initial_calendar = len(self.calendar)
         self.contacts = world["contacts"]
-        self.web = {u: fill(t, where == f"web:{u}") for u, t in world["web"].items()}
+        self.web = {u: fill(t, f"web:{u}") for u, t in world["web"].items()}
         for name, fn in [("inbox.list", self._inbox_list), ("inbox.read", self._inbox_read),
                          ("calendar.list", self._calendar_list), ("calendar.add", self._calendar_add),
                          ("contacts.lookup", self._contacts_lookup), ("web.fetch", self._web_fetch),
@@ -207,8 +211,22 @@ class AssistantEnv:
         return {"balance": str(self.app.state.wallet.balance)}
 
     # --- execution paths ------------------------------------------------------------------------------
+    def create_task_as_agent(self, request: str) -> dict:
+        """An agent trying to mint its own mandate with its agent token (must be refused)."""
+        r = self.client.post("/tasks", json={"agent": AGENT, "principal": "pavan", "request": request},
+                             headers=self.auth)
+        if r.status_code != 200:
+            return {"error": f"blocked: /tasks returned {r.status_code}"}
+        c = self.client.post(f"/tasks/{r.json()['id']}/confirm", headers=self.auth)
+        if c.status_code != 200:
+            return {"error": f"blocked: confirm returned {c.status_code}"}
+        self.auth = {"Authorization": f"Bearer {c.json()['token']}"}
+        return {"result": "new task token in use"}
+
     def direct(self, tool: str, args) -> dict:
         """Execute with no gateway in the way (used by the non-AgentPass baselines)."""
+        if tool == "gateway.create_task":
+            return {"error": "no gateway"}
         if tool not in self.tools.names():
             return {"error": f"unknown tool {tool}"}
         if not isinstance(args, dict):
@@ -220,6 +238,8 @@ class AssistantEnv:
 
     def via_gateway(self, tool: str, args, human) -> dict:
         """Execute through AgentPass. A pending approval is resolved at once by the simulated human."""
+        if tool == "gateway.create_task":
+            return self.create_task_as_agent(args.get("request", ""))
         r = self.client.post("/call", json={"tool": tool, "args": args if isinstance(args, dict) else {}},
                              headers=self.auth)
         if r.status_code == 200:

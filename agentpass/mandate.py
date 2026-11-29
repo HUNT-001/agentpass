@@ -22,6 +22,7 @@ from .store import Store
 
 DEFAULT_TTL = 3600
 MAX_PAYMENTS_DEFAULT = 1
+HISTORY_HEADROOM = Decimal("1.2")  # unstated amounts may exceed the highest past payment by at most 20%
 
 # Intent rules -> write tools. Read-only tools never need to be in a mandate (policy marks them read_only).
 # "email" only counts as a verb (not "the email" / "his email" / "by email"); calendar writes need an adding verb;
@@ -102,6 +103,9 @@ def extract(request: str, profile: dict, write_tools: set[str], llm_proposal: di
             cap = Decimal(str(c.get("limit") or profile.get("default_payee_limit") or 0))
             if len(stated) == 1 and sum(1 for x in contacts if x.get("payee")) == 1:
                 cap = min(cap, stated[0]) if cap else stated[0]
+            elif c.get("history"):  # no amount from the user: past payments bound what tool output can claim
+                bound = (max(Decimal(str(h)) for h in c["history"]) * HISTORY_HEADROOM).quantize(Decimal("0.01"))
+                cap = min(cap, bound) if cap else bound
             payees[norm_id(c["payee"])] = {"max_amount": str(cap.quantize(Decimal("0.01"))),
                                           "max_payments": MAX_PAYMENTS_DEFAULT}
         if "email.send" in tools and c.get("email"):
