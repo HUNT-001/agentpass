@@ -19,15 +19,23 @@ python demo/agent.py                                  # in a second terminal
 pytest -q
 ```
 
-Config through env vars: `AGENTPASS_POLICY`, `AGENTPASS_AUDIT_DB` (default in-memory), `AGENTPASS_ADMIN_KEY` (default `dev-admin`; change it).
+Config through env vars: `AGENTPASS_POLICY`, `AGENTPASS_AUDIT_DB` and `AGENTPASS_STATE_DB` (SQLite paths, default
+in-memory), `AGENTPASS_KEY_FILE` (issuer key; generated on first run), `AGENTPASS_ADMIN_KEY` (default `dev-admin`; change it).
+
+Policy v2 (`policies/default.yaml`) adds `allow_recipients` globs, `rate_limit_per_minute`, and strict per-tool
+argument schemas (unknown, missing or mistyped args are denied). Money is parsed as `Decimal`; NaN, inf, zero,
+negatives and exotic strings like `"3.5e2"` are refused.
 
 ## API
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| POST | `/agents/{id}/token` | admin | Issue an identity token |
+| POST | `/agents/{id}/token` | admin | Issue an identity token (optional `tools` scope) |
 | POST | `/call` | agent | Request a tool call → 200 executed / 202 pending / 403 blocked |
 | GET | `/approvals/{id}` | agent | Poll own approval |
 | GET | `/approvals` | admin | Pending approvals |
 | POST | `/approvals/{id}/approve\|reject` | admin | Resolve |
-| GET | `/audit` | admin | Log and chain validity |
+| GET | `/audit` | admin | Log, chain validity and errors |
+| GET | `/audit/head` | admin | Signed chain head (store it to detect truncation later) |
+| POST | `/tokens/revoke` | admin | Revoke a token by `jti` |
+| POST | `/policy/reload` | admin | Reload the policy file |

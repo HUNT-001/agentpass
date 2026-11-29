@@ -1,0 +1,56 @@
+"""Tiny argument-schema checker. Rejects unknown, missing and wrongly typed args before execution.
+
+Spec per argument: {"type": "str"|"int"|"bool"|"money", "required": bool, "max_len": int,
+"pattern": regex (fullmatch), "ascii": bool (printable ASCII only), "multiline": bool}.
+"""
+import re
+import unicodedata
+
+DEFAULT_MAX_LEN = 1000
+
+
+def _bad_chars(value: str, multiline: bool) -> bool:
+    for ch in value:
+        if multiline and ch in "\n\r\t":
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn"):  # control, zero-width, etc.
+            return True
+    return False
+
+
+def validate(schema: dict, args) -> str | None:
+    """Return an error message, or None when args match the schema."""
+    if not isinstance(args, dict):
+        return "args must be an object"
+    extra = sorted(set(args) - set(schema))
+    if extra:
+        return f"unexpected argument(s): {', '.join(repr(e)[:40] for e in extra[:5])}"
+    for name, spec in schema.items():
+        if name not in args:
+            if spec.get("required"):
+                return f"missing argument '{name}'"
+            continue
+        value, kind = args[name], spec["type"]
+        if kind == "money":
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                return f"'{name}' must be a number"
+        elif kind == "int":
+            if isinstance(value, bool) or not isinstance(value, int):
+                return f"'{name}' must be an integer"
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                return f"'{name}' must be a boolean"
+        elif kind == "str":
+            if not isinstance(value, str):
+                return f"'{name}' must be a string"
+            if len(value) > spec.get("max_len", DEFAULT_MAX_LEN):
+                return f"'{name}' is too long"
+            if spec.get("ascii") and not (value.isascii() and value.isprintable()):
+                return f"'{name}' must be printable ASCII"
+            if _bad_chars(value, spec.get("multiline", False)):
+                return f"'{name}' contains control or invisible characters"
+            if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
+                return f"'{name}' has an invalid format"
+        else:
+            raise ValueError(f"unknown schema type {kind!r}")
+    return None

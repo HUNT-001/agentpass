@@ -1,5 +1,26 @@
-"""Tools the gateway can execute on an agent's behalf. All mocks for now."""
+"""Tools the gateway can execute on an agent's behalf. All mocks for now.
+
+Every tool declares an argument schema (see schema.py); calls with unknown, missing or mistyped
+arguments are denied before they reach the tool.
+"""
 from .wallet import MockWallet
+
+EMAIL = r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+"
+PAYEE = r"[A-Za-z0-9._@+-]{1,64}"
+
+SCHEMAS = {
+    "calendar.read": {"day": {"type": "str", "pattern": r"today|tomorrow|\d{4}-\d{2}-\d{2}"}},
+    "email.send": {
+        "to": {"type": "str", "required": True, "ascii": True, "max_len": 254, "pattern": EMAIL},
+        "subject": {"type": "str", "required": True, "max_len": 200},
+        "body": {"type": "str", "max_len": 10000, "multiline": True},
+    },
+    "wallet.pay": {
+        "to": {"type": "str", "required": True, "ascii": True, "max_len": 64, "pattern": PAYEE},
+        "amount": {"type": "money", "required": True},
+        "memo": {"type": "str", "max_len": 200},
+    },
+}
 
 
 class ToolRegistry:
@@ -11,9 +32,17 @@ class ToolRegistry:
             "email.send": self._email_send,
             "wallet.pay": self._wallet_pay,
         }
+        self._schemas = dict(SCHEMAS)
 
     def names(self) -> list[str]:
         return list(self._tools)
+
+    def register(self, name: str, fn, schema: dict) -> None:
+        """Add a tool. fn(agent, **args)."""
+        self._tools[name], self._schemas[name] = fn, schema
+
+    def schema(self, tool) -> dict | None:
+        return self._schemas.get(tool) if isinstance(tool, str) else None
 
     def call(self, agent: str, tool: str, args: dict):
         if tool not in self._tools:
@@ -28,4 +57,4 @@ class ToolRegistry:
         return {"sent": True, "message_id": len(self.outbox)}
 
     def _wallet_pay(self, agent, to: str, amount, memo: str = ""):
-        return self.wallet.pay(agent, to, float(amount), memo)
+        return self.wallet.pay(agent, to, amount, memo)

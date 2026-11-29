@@ -61,6 +61,6 @@ def test_daily_limit_rechecked_on_approval(client):
 
 def test_reject(client):
     auth = token(client)
-    aid = call(client, auth, "email.send", to="boss@x.com", subject="hi").json()["approval_id"]
+    aid = call(client, auth, "email.send", to="boss@example.com", subject="hi").json()["approval_id"]
     assert client.post(f"/approvals/{aid}/reject", headers=ADMIN).json()["status"] == "rejected"
     assert client.app.state.tools.outbox == []

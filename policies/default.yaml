@@ -1,11 +1,16 @@
-# Default-deny. Any tool not listed for an agent is blocked.
+# AgentPass policy v2. Default-deny: any tool not listed for an agent is blocked.
+version: 2
 agents:
   demo-agent:
     allow:
       - tool: calendar.read
+        rate_limit_per_minute: 60
       - tool: email.send
         approval: required
+        allow_recipients: ["*@example.com"]   # globs matched against args.to (case-insensitive)
+        rate_limit_per_minute: 10
       - tool: wallet.pay
         max_amount: 500        # per call, INR
         daily_limit: 1000      # per day, INR
         approval_above: 200    # auto-approve at or below this
+        rate_limit_per_minute: 20

@@ -1,13 +1,32 @@
-"""Default-deny policy engine. Effects: allow | deny | approval."""
+"""Default-deny policy engine (v2). Effects: allow | deny | approval.
+
+Per-rule keys: tool, approval: required, max_amount, daily_limit, approval_above,
+allow_recipients: [globs] (matched against args["to"]), rate_limit_per_minute.
+"""
+import fnmatch
 from dataclasses import dataclass
+from decimal import Decimal
 
 import yaml
+
+from . import schema as argschema
+from .money import InvalidAmount, parse_amount, to_decimal
+
+MONEY_KEYS = ("max_amount", "daily_limit", "approval_above")
+_SKIP = object()
 
 
 @dataclass(frozen=True)
 class Decision:
     effect: str
     reason: str
+
+
+def recipient_allowed(to, patterns: list[str]) -> bool:
+    if not isinstance(to, str) or not to or not (to.isascii() and to.isprintable()) or " " in to or to.count("@") > 1:
+        return False
+    to = to.lower()
+    return any(fnmatch.fnmatchcase(to, p.lower()) for p in patterns)
 
 
 class PolicyEngine:
@@ -22,23 +41,38 @@ class PolicyEngine:
     def has_agent(self, agent: str) -> bool:
         return agent in self.rules.get("agents", {})
 
-    def evaluate(self, agent: str, tool: str, args: dict, spent_today: float = 0.0) -> Decision:
-        agent_rules = self.rules.get("agents", {}).get(agent)
-        if agent_rules is None:
+    def rule_for(self, agent: str, tool: str) -> dict | None:
+        agent_rules = self.rules.get("agents", {}).get(agent) or {}
+        return next((r for r in agent_rules.get("allow", []) if r.get("tool") == tool), None)
+
+    def evaluate(self, agent: str, tool: str, args: dict, spent_today=Decimal("0"), recent_calls: int = 0,
+                 schema=_SKIP) -> Decision:
+        """schema: the tool's argument schema; None means the tool does not exist. Omit to skip the check."""
+        if self.rules.get("agents", {}).get(agent) is None:
             return Decision("deny", f"unknown agent '{agent}'")
-        rule = next((r for r in agent_rules.get("allow", []) if r.get("tool") == tool), None)
+        rule = self.rule_for(agent, tool)
         if rule is None:
-            return Decision("deny", f"'{tool}' is not permitted for {agent}")
-        try:
-            amount = float(args.get("amount", 0))
-        except (TypeError, ValueError):
-            return Decision("deny", "amount must be a number")
-        if "max_amount" in rule and amount > rule["max_amount"]:
-            return Decision("deny", f"amount {amount:g} exceeds per-call limit {rule['max_amount']}")
-        if "daily_limit" in rule and spent_today + amount > rule["daily_limit"]:
+            return Decision("deny", f"'{str(tool)[:64]}' is not permitted for {agent}")
+        if schema is None:
+            return Decision("deny", f"unknown tool '{tool}'")
+        if schema is not _SKIP and (err := argschema.validate(schema, args)):
+            return Decision("deny", f"invalid arguments: {err}")
+        if "allow_recipients" in rule and not recipient_allowed(args.get("to"), rule["allow_recipients"]):
+            return Decision("deny", f"recipient {str(args.get('to'))[:80]!r} is not on the allowlist")
+        amount = Decimal("0")
+        if any(k in rule for k in MONEY_KEYS):
+            try:
+                amount = parse_amount(args.get("amount"))
+            except InvalidAmount as exc:
+                return Decision("deny", str(exc))
+        if "max_amount" in rule and amount > to_decimal(rule["max_amount"]):
+            return Decision("deny", f"amount {amount} exceeds per-call limit {rule['max_amount']}")
+        if "daily_limit" in rule and Decimal(spent_today) + amount > to_decimal(rule["daily_limit"]):
             return Decision("deny", f"daily limit {rule['daily_limit']} would be exceeded")
+        if "rate_limit_per_minute" in rule and recent_calls >= int(rule["rate_limit_per_minute"]):
+            return Decision("deny", f"rate limit {rule['rate_limit_per_minute']}/minute exceeded")
         if rule.get("approval") == "required":
             return Decision("approval", f"'{tool}' always needs human approval")
-        if "approval_above" in rule and amount > rule["approval_above"]:
-            return Decision("approval", f"amount {amount:g} is above auto-approve limit {rule['approval_above']}")
+        if "approval_above" in rule and amount > to_decimal(rule["approval_above"]):
+            return Decision("approval", f"amount {amount} is above auto-approve limit {rule['approval_above']}")
         return Decision("allow", "permitted by policy")
