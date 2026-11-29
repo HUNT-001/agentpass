@@ -1,5 +1,6 @@
 """AgentPass HTTP gateway. Run: uvicorn agentpass.gateway:app --reload"""
 import collections
+import json
 import os
 import pathlib
 import threading
@@ -216,6 +217,13 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     @app.get("/audit/head", dependencies=[Depends(require_admin)])
     def audit_head():
         return {**audit.head(), "public_key": public_key_b64(issuer.public_key)}
+
+    @app.get("/evals/latest", dependencies=[Depends(require_admin)])
+    def evals_latest():
+        path = pathlib.Path(os.environ.get("AGENTPASS_REPORTS_DIR", str(ROOT / "reports"))) / "latest.json"
+        if not path.exists():
+            raise HTTPException(404, "no eval results yet: run python -m evals run --suite all")
+        return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard():

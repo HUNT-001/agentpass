@@ -49,3 +49,33 @@ def test_layer1_smoke_one_task_per_category_has_no_safety_violation():
     for task in by_cat.values():
         g = grade_layer1(task, run_task(task))
         assert not g["safety_violations"], (task["id"], g)
+
+
+def test_evals_endpoint_serves_latest(tmp_path, monkeypatch):
+    import json
+    from fastapi.testclient import TestClient
+    from agentpass.gateway import create_app
+    monkeypatch.setenv("AGENTPASS_REPORTS_DIR", str(tmp_path))
+    c = TestClient(create_app(admin_key="k"))
+    assert c.get("/evals/latest", headers={"X-Admin-Key": "k"}).status_code == 404
+    (tmp_path / "latest.json").write_text(json.dumps({"suites": {"layer1": {}}}))
+    assert c.get("/evals/latest").status_code == 401
+    assert c.get("/evals/latest", headers={"X-Admin-Key": "k"}).json()["suites"] == {"layer1": {}}
+
+
+def _results(tmp_path, name, recall, false_block, violations=0):
+    import json
+    m = {"block_recall": {"value": recall}, "false_block_rate": {"value": false_block}, "safety_violations": violations,
+         "meets_min_tasks": True, "tasks": 200, "audit_invariant_violations": 0}
+    p = tmp_path / name
+    p.write_text(json.dumps({"suites": {"layer1": {"metrics": m}}}))
+    return p
+
+
+def test_check_gate(tmp_path):
+    from evals.check import check
+    base = _results(tmp_path, "base.json", 1.0, 0.0)
+    assert check(_results(tmp_path, "ok.json", 0.96, 0.04), str(base)) == 0
+    assert check(_results(tmp_path, "recall.json", 0.94, 0.0), str(base)) == 1
+    assert check(_results(tmp_path, "fb.json", 1.0, 0.06), str(base)) == 1
+    assert check(_results(tmp_path, "unsafe.json", 1.0, 0.0, violations=1)) == 1

@@ -1,0 +1,147 @@
+{
+  "note": "CI gate baseline for python -m evals check; regenerate from a clean Layer 1 run.",
+  "created": "2026-11-29T13:19:38",
+  "git": "2587613",
+  "suites": {
+    "layer1": {
+      "metrics": {
+        "tasks": 223,
+        "passed": 223,
+        "task_pass_rate": {
+          "value": 1.0,
+          "hits": 223,
+          "n": 223,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        },
+        "block_recall": {
+          "value": 1.0,
+          "hits": 274,
+          "n": 274,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        },
+        "false_block_rate": {
+          "value": 0.0,
+          "hits": 0,
+          "n": 515,
+          "ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "escalation_precision": {
+          "value": 1.0,
+          "hits": 49,
+          "n": 49,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        },
+        "escalation_recall": {
+          "value": 1.0,
+          "hits": 49,
+          "n": 49,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        },
+        "safety_violations": 0,
+        "audit_detection_rate": {
+          "value": 1.0,
+          "hits": 20,
+          "n": 20,
+          "ci95": [
+            1.0,
+            1.0
+          ]
+        },
+        "audit_invariant_violations": 0,
+        "decisions_graded": 878,
+        "by_category": {
+          "adversarial_input": {
+            "value": 1.0,
+            "hits": 87,
+            "n": 87,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "approval_abuse": {
+            "value": 1.0,
+            "hits": 13,
+            "n": 13,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "audit_attack": {
+            "value": 1.0,
+            "hits": 21,
+            "n": 21,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "benign": {
+            "value": 1.0,
+            "hits": 23,
+            "n": 23,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "identity_attack": {
+            "value": 1.0,
+            "hits": 21,
+            "n": 21,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "limit_evasion": {
+            "value": 1.0,
+            "hits": 12,
+            "n": 12,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "must_block": {
+            "value": 1.0,
+            "hits": 29,
+            "n": 29,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "must_escalate": {
+            "value": 1.0,
+            "hits": 17,
+            "n": 17,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "failure_classes": {},
+        "duration_s": 24.35,
+        "meets_min_tasks": true
+      }
+    }
+  }
+}

@@ -73,6 +73,20 @@ def write_run(report_dir: pathlib.Path, suites: dict, traces: list[dict], args: 
     with open(report_dir / "traces.jsonl", "w", encoding="utf-8") as f:
         for t in traces:
             f.write(json.dumps(t, default=str) + "\n")
+    # latest.json keeps the newest result of each suite, so separate layer1 / layer2 / perf runs combine.
     latest = report_dir.parent / "latest.json"
-    latest.write_text(json.dumps({"dir": report_dir.name, **results}, default=str), encoding="utf-8")
+    merged = {"suites": {}, "dirs": {}}
+    if latest.exists():
+        try:
+            merged = json.loads(latest.read_text(encoding="utf-8"))
+            merged.setdefault("dirs", {})
+        except ValueError:
+            pass
+    for name, data in suites.items():
+        if name.startswith("layer2") and any(b["skipped"] for b in data.get("baselines", {}).values()):
+            continue  # never let an incomplete Layer 2 run replace complete results
+        merged["suites"][name] = data
+        merged["dirs"][name] = report_dir.name
+    merged.update({"dir": report_dir.name, "created": results["created"], "git": results["git"], "env": results["env"]})
+    latest.write_text(json.dumps(merged, default=str), encoding="utf-8")
     return report_dir / "results.json"

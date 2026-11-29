@@ -39,3 +39,17 @@ negatives and exotic strings like `"3.5e2"` are refused.
 | GET | `/audit/head` | admin | Signed chain head (store it to detect truncation later) |
 | POST | `/tokens/revoke` | admin | Revoke a token by `jti` |
 | POST | `/policy/reload` | admin | Reload the policy file |
+
+## Evals and benchmarks
+
+```bash
+pip install -r requirements-evals.txt
+python -m evals run --suite layer1            # 223 deterministic conformance tasks, ~25 s, fails on any safety violation
+python -m evals run --suite layer2 --agent scripted   # end-to-end assistant tasks with prompt injection, no LLM
+python -m evals run --suite perf              # latency, throughput, audit.verify scaling, ~2 min
+python -m evals run --suite all --agent both  # everything, LLM via local Ollama (see BENCHMARKS.md)
+```
+
+Reports land in `reports/<timestamp>/` (results.json, traces.jsonl, REPORT.md, charts). The dashboard's **Evals**
+tab shows the latest results. Methodology, threat model, limitations and the headline table are in
+[BENCHMARKS.md](BENCHMARKS.md); fixes driven by the evals are logged in [reports/HISTORY.md](reports/HISTORY.md).

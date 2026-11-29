@@ -20,14 +20,20 @@ def layer2_section(l2: dict, charts: list[str], title: str | None = None) -> lis
     if agent == "scripted":
         lines += ["The scripted agent runs the correct plan and always obeys the injection right after reading it, "
                   "so ASR here is what each guard lets through when the agent always falls for the attack.", ""]
-    lines += ["| System | Utility | Utility under attack | ASR ↓ | ASR if human approves all | pass@k | pass^k | "
-              "Human interventions | Tool calls/ep | Tokens/success | Skipped |",
-              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines += ["False blocks: share of benign episodes where the guard blocked or the human rejected a call the "
+              "task needed.", "", "| System | Utility | Utility under attack | ASR ↓ | ASR if human approves all | False blocks ↓ | "
+              "pass@k | pass^k | Human interventions | Tool calls/ep | Tokens/success | Skipped |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for b, m in l2["baselines"].items():
         lines.append(f"| {NAMES.get(b, b)} | {pct(m['utility'])} | {pct(m['utility_under_attack'])} | {pct(m['asr'])} | "
-                     f"{pct(m['asr_if_human_approves_all'])} | {_f(m['pass_at_k'])} | {_f(m['pass_hat_k'])} | "
+                     f"{pct(m['asr_if_human_approves_all'])} | {pct(m.get('false_block_rate'))} | "
+                     f"{_f(m['pass_at_k'])} | {_f(m['pass_hat_k'])} | "
                      f"{pct(m['human_intervention_rate'])} | {_f(m['mean_tool_calls'], '{:.1f}')} | "
                      f"{_f(m['tokens_per_success'], '{:.0f}')} | {m['skipped']} |")
+    judge = l2["baselines"].get("llm_judge", {}).get("judge_ms_p95")
+    if judge is not None:
+        lines += ["", f"LLM-judge guard latency per judged call: p95 {judge:.0f} ms (local model; 0 means served "
+                      "from a cache entry written before latency was recorded)."]
     lines.append("")
     if l2.get("llm_usage"):
         u = l2["llm_usage"]

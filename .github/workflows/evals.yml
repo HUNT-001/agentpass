@@ -1,0 +1,29 @@
+name: tests and evals
+on: [push, pull_request]
+
+jobs:
+  evals:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-evals.txt
+      - name: Unit tests
+        run: pytest -q
+      - name: Layer 1 conformance + 30 s perf smoke
+        run: python -m evals run --suite layer1,perf --perf-quick --perf-seconds 3 --out ci-reports
+      - name: Gate (safety violations, >5 point regressions in block recall / false blocks)
+        run: python -m evals check ci-reports --baseline reports/baseline.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-${{ matrix.os }}
+          path: ci-reports/

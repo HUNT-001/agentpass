@@ -14,6 +14,9 @@ from . import report, runner
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="python -m evals")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
@@ -29,6 +32,8 @@ def main(argv=None) -> int:
     r.add_argument("--out", help="reports root (default ./reports)")
     rep = sub.add_parser("report")
     rep.add_argument("dir")
+    hl = sub.add_parser("headline")
+    hl.add_argument("dir", nargs="?", default=str(runner.ROOT / "reports"))
     chk = sub.add_parser("check")
     chk.add_argument("dir")
     chk.add_argument("--baseline", help="results.json to compare against (fails on >5 point regressions)")
@@ -36,6 +41,9 @@ def main(argv=None) -> int:
 
     if a.cmd == "report":
         print(report.render(pathlib.Path(a.dir)))
+        return 0
+    if a.cmd == "headline":
+        print(report.headline(json.loads((pathlib.Path(a.dir) / "latest.json").read_text(encoding="utf-8"))))
         return 0
     if a.cmd == "check":
         from .check import check
