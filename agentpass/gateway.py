@@ -41,17 +41,26 @@ class RevokeRequest(BaseModel):
 
 def create_app(policy_path: str | None = None, audit_path: str | None = None, admin_key: str | None = None,
                state_path: str | None = None, key_file: str | None = None, clock=None,
-               wallet_balance=Decimal("5000"), checkpoint_every: int = 10) -> FastAPI:
+               wallet_balance=Decimal("5000"), checkpoint_every: int | None = None,
+               witness_path: str | None = None) -> FastAPI:
     policy_path = policy_path or os.environ.get("AGENTPASS_POLICY", str(ROOT / "policies" / "default.yaml"))
     audit_path = audit_path or os.environ.get("AGENTPASS_AUDIT_DB", ":memory:")
     state_path = state_path or os.environ.get("AGENTPASS_STATE_DB", ":memory:")
     key_file = key_file or os.environ.get("AGENTPASS_KEY_FILE")
     admin_key = admin_key or os.environ.get("AGENTPASS_ADMIN_KEY", "dev-admin")
+    checkpoint_every = checkpoint_every or int(os.environ.get("AGENTPASS_AUDIT_CHECKPOINT_EVERY", "100"))
 
     issuer = Issuer(load_or_create_key(key_file))
     store = Store(state_path)
     engine = PolicyEngine.from_file(policy_path)
-    audit = AuditLog(audit_path, signer=issuer.key, checkpoint_every=checkpoint_every)
+    # Signed chain head written after every append. Default: next to the audit DB; point it elsewhere
+    # (another volume or user) so that whoever can write the DB can't also rewrite the witness. "off" disables.
+    witness_path = witness_path or os.environ.get("AGENTPASS_AUDIT_WITNESS")
+    if witness_path is None and audit_path != ":memory:":
+        witness_path = audit_path + ".head"
+    if witness_path == "off":
+        witness_path = None
+    audit = AuditLog(audit_path, signer=issuer.key, checkpoint_every=checkpoint_every, witness_path=witness_path)
     wallet = MockWallet(wallet_balance, store=store, clock=clock)
     tools, approvals = ToolRegistry(wallet), ApprovalQueue(store, clock=clock)
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)

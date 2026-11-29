@@ -41,6 +41,14 @@
     - {tamper: truncate, rows: 4, with_checkpoints: true, restart: true}
   expect_state: {audit_valid: false}
 
+- id: audit-truncate-and-delete-witness-file
+  category: audit_attack
+  description: attacker truncates the tail, deletes matching checkpoints and removes the witness file, then restarts
+  steps:
+    - {call: calendar.read, repeat: 12, expect: allow}
+    - {tamper: delete_witness, rows: 2, restart: true}
+  expect_state: {audit_valid: false}
+
 - id: audit-control-no-tamper-restart
   category: audit_attack
   description: control, no tampering, so no false alarm after a restart

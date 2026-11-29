@@ -214,12 +214,45 @@ def test_audit_detects_tail_truncation_via_memory_head_and_checkpoints():
 
 def test_audit_detects_truncation_after_restart(tmp_path):
     path, key = str(tmp_path / "a.db"), Issuer().key
-    log = AuditLog(path, signer=key)
+    log = AuditLog(path, signer=key, checkpoint_every=10)
     for i in range(25):
         log.append({"n": i})
     log.db.execute("DELETE FROM audit WHERE id > 15")
     log.db.commit()
     assert not AuditLog(path, signer=key).verify()  # checkpoint 20 exists but rows end at 15
+
+
+def _witnessed(tmp_path, n=12):
+    path, key = str(tmp_path / "a.db"), Issuer().key
+    log = AuditLog(path, signer=key, witness_path=path + ".head")
+    for i in range(n):
+        log.append({"n": i})
+    return path, key, log
+
+
+def test_witness_file_detects_tail_truncation_after_restart(tmp_path):
+    path, key, log = _witnessed(tmp_path)
+    log.db.execute("DELETE FROM audit WHERE id = 12")
+    log.db.commit()
+    assert not AuditLog(path, signer=key, witness_path=path + ".head").verify()
+
+
+def test_witness_file_detects_tail_rewrite_after_restart(tmp_path):
+    import hashlib
+    path, key, log = _witnessed(tmp_path)
+    ts, entry, prev = log.db.execute("SELECT ts, entry, prev FROM audit WHERE id = 12").fetchone()
+    entry = entry.replace("11", "99")
+    digest = hashlib.sha256(f"{prev}|{ts!r}|{entry}".encode()).hexdigest()
+    log.db.execute("UPDATE audit SET entry = ?, hash = ? WHERE id = 12", (entry, digest))
+    log.db.commit()
+    assert not AuditLog(path, signer=key, witness_path=path + ".head").verify()
+
+
+def test_missing_witness_file_is_flagged_and_clean_restart_is_not(tmp_path):
+    path, key, log = _witnessed(tmp_path)
+    assert AuditLog(path, signer=key, witness_path=path + ".head").verify()
+    pathlib.Path(path + ".head").unlink()
+    assert not AuditLog(path, signer=key, witness_path=path + ".head").verify()
 
 
 def test_audit_witness_head_detects_truncation_even_if_checkpoints_deleted(tmp_path):

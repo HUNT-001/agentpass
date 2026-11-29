@@ -1,4 +1,5 @@
 """SQLite state store for approvals, wallet ledger and token revocations. Survives restarts."""
+import os
 import sqlite3
 import threading
 import time
@@ -14,9 +15,23 @@ CREATE TABLE IF NOT EXISTS revoked (jti TEXT PRIMARY KEY, ts REAL);
 """
 
 
+def connect(path: str, **kw) -> sqlite3.Connection:
+    """Open SQLite with WAL journaling. AGENTPASS_SQLITE_SYNC=full (default: every commit is fsynced) or normal
+    (faster; the last commits can be lost on power failure, never on a process crash).
+    AGENTPASS_SQLITE_JOURNAL=delete restores SQLite's default rollback journal (slow on most disks)."""
+    db = sqlite3.connect(path, check_same_thread=False, **kw)
+    if path != ":memory:":
+        db.execute(f"PRAGMA journal_mode={os.environ.get('AGENTPASS_SQLITE_JOURNAL', 'wal').upper()}")
+        sync = os.environ.get("AGENTPASS_SQLITE_SYNC", "full").upper()
+        if sync not in ("FULL", "NORMAL", "EXTRA"):
+            raise ValueError("AGENTPASS_SQLITE_SYNC must be full, normal or extra")
+        db.execute(f"PRAGMA synchronous={sync}")
+    return db
+
+
 class Store:
     def __init__(self, path: str = ":memory:"):
-        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db = connect(path, isolation_level=None)
         self.lock = threading.RLock()
         with self.lock:
             self.db.executescript(SCHEMA)

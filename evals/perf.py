@@ -125,14 +125,15 @@ async def _load(url: str, path: str, body: dict, headers: dict, concurrency: int
 
 def build_audit(path: str, n: int, key) -> AuditLog:
     """Write n chained rows quickly (one transaction) so verify() can be timed at scale."""
-    log = AuditLog(path, signer=key, checkpoint_every=10)
+    every = int(os.environ.get("AGENTPASS_AUDIT_CHECKPOINT_EVERY", "100"))
+    log = AuditLog(path, signer=key, checkpoint_every=every)
     prev, rows, cps = log.genesis, [], []
     ts = time.time()
     for i in range(1, n + 1):
         payload = json.dumps({"agent": "bench", "tool": "calendar.read", "decision": "allow", "n": i}, sort_keys=True)
         digest = _digest(prev, ts + i, payload)
         rows.append((i, ts + i, payload, prev, digest))
-        if i % 10 == 0:
+        if i % every == 0:
             cps.append((i, digest, ts + i, base64.b64encode(key.sign(_head_message(log.log_id, i, digest))).decode()))
         prev = digest
     log.db.executemany("INSERT INTO audit VALUES (?, ?, ?, ?, ?)", rows)
@@ -171,7 +172,9 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
     log(f"perf: {cpus} CPUs, latency at 1 client, throughput at {concurrency} clients, "
         f"{seconds:.0f}s per phase, ETA ~{eta:.0f}s")
     result = {"cpus": cpus, "concurrency": concurrency, "seconds_per_scenario": seconds, "latency": {},
-              "throughput": {}}
+              "throughput": {}, "config": {k: os.environ.get(k) for k in (
+                  "AGENTPASS_SQLITE_JOURNAL", "AGENTPASS_SQLITE_SYNC", "AGENTPASS_AUDIT_WITNESS",
+                  "AGENTPASS_AUDIT_CHECKPOINT_EVERY")}}
 
     def measure(name, url, path, body, headers, code):
         log(f"  {name}: latency (1 client) ...")

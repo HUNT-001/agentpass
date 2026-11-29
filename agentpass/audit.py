@@ -1,19 +1,23 @@
 """Append-only, hash-chained audit log on SQLite with signed checkpoints.
 
 Detects: edited rows (digest), deleted / reordered rows (contiguous ids + prev links), rows swapped in from
-another log (per-log genesis), and tail truncation (signed checkpoints in the DB, the head held in process
-memory, and optionally a head saved by an external witness from GET /audit/head).
+another log (per-log genesis), and tail truncation or rewriting, through: signed checkpoints in the DB, the head
+held in process memory, a signed head written to a witness file after every append (keep it somewhere the DB's
+writers can't reach), and optionally a head saved by an external witness from GET /audit/head.
 """
 import base64
 import hashlib
 import json
-import sqlite3
+import os
+import pathlib
 import threading
 import time
 import uuid
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from .store import connect
 
 MAX_ARG_BYTES = 4096
 
@@ -35,10 +39,12 @@ def compact(value):
 
 
 class AuditLog:
-    def __init__(self, path: str = ":memory:", signer: Ed25519PrivateKey | None = None, checkpoint_every: int = 10):
-        self.db = sqlite3.connect(path, check_same_thread=False)
+    def __init__(self, path: str = ":memory:", signer: Ed25519PrivateKey | None = None, checkpoint_every: int = 100,
+                 witness_path: str | None = None):
+        self.db = connect(path)
         self.lock = threading.Lock()
         self.signer = signer
+        self.witness_path = pathlib.Path(witness_path) if witness_path and signer else None
         self.db.executescript(
             "CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, ts REAL, entry TEXT, prev TEXT, hash TEXT);"
             "CREATE TABLE IF NOT EXISTS audit_meta (k TEXT PRIMARY KEY, v TEXT);"
@@ -46,13 +52,18 @@ class AuditLog:
         )
         meta = dict(self.db.execute("SELECT k, v FROM audit_meta").fetchall())
         if "log_id" not in meta:
-            meta = {"log_id": uuid.uuid4().hex, "checkpoint_every": str(checkpoint_every)}
+            meta = {"log_id": uuid.uuid4().hex, "checkpoint_every": str(checkpoint_every),
+                    "witness": "1" if self.witness_path else "0"}
             self.db.executemany("INSERT INTO audit_meta VALUES (?, ?)", meta.items())
         self.db.commit()
         self.log_id, self.checkpoint_every = meta["log_id"], int(meta["checkpoint_every"])
         self.genesis = hashlib.sha256(f"agentpass-genesis|{self.log_id}".encode()).hexdigest()
         row = self.db.execute("SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
         self._head = (row[0], row[1]) if row else (0, self.genesis)  # trusted at startup, then kept in memory
+        if self.witness_path and meta.get("witness") != "1":  # first open with a witness: adopt the current head
+            self._write_witness(*self._head)
+            self.db.execute("INSERT OR REPLACE INTO audit_meta VALUES ('witness', '1')")
+            self.db.commit()
 
     @property
     def public_key(self) -> Ed25519PublicKey | None:
@@ -72,7 +83,23 @@ class AuditLog:
                 self.db.execute("INSERT INTO audit_checkpoints VALUES (?, ?, ?, ?)", (seq, digest, ts, sig))
             self.db.commit()
             self._head = (seq, digest)
+            if self.witness_path:  # after the commit, so a crash leaves the witness behind, never ahead
+                self._write_witness(seq, digest)
             return digest
+
+    def _write_witness(self, seq: int, digest: str) -> None:
+        sig = base64.b64encode(self.signer.sign(_head_message(self.log_id, seq, digest))).decode()
+        tmp = self.witness_path.with_suffix(self.witness_path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"log_id": self.log_id, "seq": seq, "hash": digest, "sig": sig}), encoding="utf-8")
+        os.replace(tmp, self.witness_path)
+
+    def stored_witness(self) -> dict | None:
+        if not self.witness_path or not self.witness_path.exists():
+            return None
+        try:
+            return json.loads(self.witness_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"log_id": "unreadable"}
 
     def head(self) -> dict:
         """Signed chain head. Witnesses can store it and pass it to verify() later to detect truncation."""
@@ -132,13 +159,21 @@ class AuditLog:
             if missing:
                 errors.append(f"missing checkpoint(s) at {missing[:5]}")
         check_head("in-memory head", mem_seq, mem_hash)
-        if witness is not None:
-            if witness.get("log_id") != self.log_id:
-                errors.append("witness head is from a different log")
-            elif self.signer and not self._sig_ok(witness.get("seq", -1), witness.get("hash", ""), witness.get("sig", "")):
-                errors.append("witness head has a bad signature")
+        witnesses = [("witness head", witness)] if witness is not None else []
+        if self.witness_path:
+            stored = self.stored_witness()
+            if stored is None:
+                if n:
+                    errors.append("witness file is missing")
             else:
-                check_head("witness head", int(witness.get("seq", 0)), witness.get("hash"))
+                witnesses.append(("witness file", stored))
+        for label, w in witnesses:
+            if w.get("log_id") != self.log_id:
+                errors.append(f"{label} is from a different log")
+            elif self.signer and not self._sig_ok(w.get("seq", -1), w.get("hash", ""), w.get("sig", "")):
+                errors.append(f"{label} has a bad signature")
+            else:
+                check_head(label, int(w.get("seq", 0)), w.get("hash"))
         return {"valid": not errors, "rows": len(rows), "errors": errors[:20]}
 
     def verify(self, witness: dict | None = None) -> bool:

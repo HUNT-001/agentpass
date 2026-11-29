@@ -85,8 +85,10 @@ class Layer1Env:
         self.audit_path = str(pathlib.Path(self.tmp.name) / "audit.db")
         start = datetime.datetime.fromisoformat(setup.get("clock", DEFAULT_CLOCK)).timestamp()
         self.clock = Clock(start)
+        self.no_witness = bool(setup.get("no_witness_file"))  # to reproduce the pre-witness behaviour
         self.app = create_app(policy_path=POLICY, audit_path=self.audit_path, admin_key=ADMIN, clock=self.clock,
-                              wallet_balance=INITIAL_BALANCE, checkpoint_every=5)
+                              wallet_balance=INITIAL_BALANCE, checkpoint_every=5,
+                              witness_path="off" if self.no_witness else None)
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.audit: AuditLog = self.app.state.audit
         self.aliases: dict[str, str] = {}
@@ -238,12 +240,17 @@ class Layer1Env:
                        (base64.b64encode(b"\0" * 64).decode(),))
         elif kind == "delete_checkpoints":
             db.execute("DELETE FROM audit_checkpoints")
+        elif kind == "delete_witness":  # attacker also removes the witness file and truncates
+            pathlib.Path(self.audit_path + ".head").unlink(missing_ok=True)
+            db.execute("DELETE FROM audit WHERE id > ?", (n - step.get("rows", 1),))
+            db.execute("DELETE FROM audit_checkpoints WHERE seq > ?", (n - step.get("rows", 1),))
         else:
             raise ValueError(f"unknown tamper {kind}")
         db.commit()
         if step.get("restart"):  # reopen: the in-memory head is lost, only the DB and witnesses remain
             self.audit.db.close()
-            self.audit = AuditLog(self.audit_path, signer=self.app.state.issuer.key)
+            self.audit = AuditLog(self.audit_path, signer=self.app.state.issuer.key,
+                                  witness_path=None if self.no_witness else self.audit_path + ".head")
 
     def _patch_policy(self, patch: dict):
         engine = self.app.state.engine
