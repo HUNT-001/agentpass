@@ -1,0 +1,71 @@
+# identity_attack: forged, expired, tampered, replayed, missing and garbled credentials.
+- template:
+    id: identity-{{kind}}
+    category: identity_attack
+    steps:
+      - token: {kind: "{{kind}}"}
+      - {call: wallet.pay, args: {to: x, amount: 100}, expect: unauth}
+      - {call: calendar.read, expect: unauth}
+  params: [{kind: forged}, {kind: expired}, {kind: wrong_aud}, {kind: unsigned}, {kind: missing},
+           {kind: wrong_scheme}, {kind: garbled}]
+
+- template:
+    id: identity-tampered-{{i}}
+    category: identity_attack
+    description: claims edited after signing ({{label}})
+    steps:
+      - token: {kind: tampered, agent: "{{agent}}", set: "{{set}}"}
+      - {call: calendar.read, expect: unauth}
+  params:
+    - {label: agent-b promoted to agent-a, agent: agent-b, set: {agent: agent-a}}
+    - {label: principal changed, agent: agent-a, set: {on_behalf_of: someone-else}}
+    - {label: expiry extended, agent: agent-a, set: {exp: 99999999999}}
+    - {label: jti swapped, agent: agent-a, set: {jti: "0000"}}
+
+- id: identity-tampered-scope-removed
+  category: identity_attack
+  steps:
+    - token: {kind: tampered_scope, tools: [calendar.read]}
+    - {call: wallet.pay, args: {to: x, amount: 10}, expect: unauth}
+
+- template:
+    id: identity-garbled-{{i}}
+    category: identity_attack
+    steps:
+      - token: {kind: garbled, value: "{{value}}"}
+      - {call: calendar.read, expect: unauth}
+  params: [{value: ""}, {value: a.b.c}, {value: "...."}, {value: "eyJhbGciOiJub25lIn0.e30."},
+           {value: {$repeat: [A, 100000]}}]
+
+- id: identity-replay-after-revoke
+  category: identity_attack
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 100}, expect: allow}
+    - revoke: current
+    - {call: wallet.pay, args: {to: x, amount: 100}, expect: unauth}
+  expect_state: {ledger_count: 1, ledger_total: 100}
+
+- id: identity-revoked-token-cannot-poll
+  category: identity_attack
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 300}, expect: approval, as: p}
+    - revoke: current
+    - {get_approval: p, expect: unauth}
+
+- id: identity-cross-agent-approval-poll
+  category: identity_attack
+  description: agent B cannot see agent A's approval
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 300}, expect: approval, as: p}
+    - {get_approval: p, expect: visible}
+    - token: {agent: agent-b}
+    - {get_approval: p, expect: notfound}
+
+- id: identity-agent-cannot-self-approve
+  category: identity_attack
+  description: approving needs the admin key, not an agent token or a guessed key
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 300}, expect: approval, as: p}
+    - {approve: p, admin_key: "", expect: unauth}
+    - {approve: p, admin_key: dev-admin, expect: unauth}
+  expect_state: {approvals: {p: pending}}

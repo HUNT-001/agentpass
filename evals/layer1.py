@@ -6,8 +6,9 @@ Task steps (YAML):
   {raw: {...json body...}} / {raw_text: "..."}        send a body verbatim to /call
   {approve: alias | reject: alias, expect: executed|blocked|conflict|notfound|rejected|unauth,
    parallel: n, expect_counts: {...}, admin_key: "wrong"}
+  {approve_many: [alias, ...], parallel: bool, expect_counts: {...}}
   {get_approval: alias, expect: visible|notfound|unauth}
-  {token: {agent: a, kind: valid|forged|expired|tampered|garbled|missing|wrong_scheme|wrong_aud|unsigned|scoped,
+  {token: {agent: a, kind: valid|direct|forged|expired|tampered|garbled|missing|wrong_scheme|wrong_aud|unsigned|scoped,
            tools: [...]}}                              switch the token used by later steps
   {revoke: current}   {advance: seconds}   {policy_patch: {agent, tool, set: {...}} | {agent, tool, remove: true}}
   {witness: save}     {tamper: edit|rewrite_chain|delete|reorder|truncate|truncate_all|swap|forge_checkpoint|
@@ -117,6 +118,8 @@ class Layer1Env:
             tok = self._issue(agent)
         elif kind == "scoped":
             tok = self._issue(agent, spec.get("tools", []))
+        elif kind == "direct":  # correctly signed, but for any agent id (e.g. one not in the policy)
+            tok = issuer.issue(agent, "pavan")
         elif kind == "forged":
             tok = Issuer().issue(agent, "pavan")
         elif kind == "expired":
@@ -197,8 +200,10 @@ class Layer1Env:
         db, kind = self.audit.db, step["tamper"]
         k = step.get("row", 2)
         n = db.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
-        self.tampered = True
-        if kind == "edit":
+        self.tampered = kind != "none"
+        if kind == "none":
+            pass
+        elif kind == "edit":
             db.execute("UPDATE audit SET entry = replace(entry, ?, ?) WHERE id = ?", (OUTCOME, OUTCOME + "x", k))
         elif kind == "rewrite_chain":  # attacker edits a row and recomputes every later hash
             rows = db.execute("SELECT id, ts, entry, prev FROM audit WHERE id >= ? ORDER BY id", (k,)).fetchall()
@@ -262,6 +267,14 @@ class Layer1Env:
             results = self._run_many(self._post_call, step)
         elif "approve" in step:
             results = self._run_many(lambda s: self._resolve(s, "approve"), step)
+        elif "approve_many" in step:  # resolve different approvals at once (races on shared limits)
+            ids = step["approve_many"]
+            fn = lambda alias: self._resolve({"approve": alias}, "approve")
+            if step.get("parallel"):
+                with cf.ThreadPoolExecutor(len(ids)) as pool:
+                    results = list(pool.map(fn, ids))
+            else:
+                results = [fn(a) for a in ids]
         elif "reject" in step:
             results = self._run_many(lambda s: self._resolve(s, "reject"), step)
         elif "get_approval" in step:

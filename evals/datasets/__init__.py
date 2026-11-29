@@ -19,7 +19,7 @@ def _subst(obj, params: dict):
     if isinstance(obj, str):
         m = _PH.fullmatch(obj)
         if m:
-            return params[m.group(1)]
+            return _subst(params[m.group(1)], {})  # expand macros like $repeat inside param values
         return _PH.sub(lambda mm: str(params[mm.group(1)]), obj)
     if isinstance(obj, list):
         return [_subst(o, params) for o in obj]

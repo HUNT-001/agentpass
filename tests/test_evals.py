@@ -39,3 +39,13 @@ def test_pass_at_k_and_pass_hat_k():
 def test_bootstrap_ci_brackets_mean():
     lo, hi = bootstrap_ci([1.0] * 8 + [0.0] * 2)
     assert lo <= 0.8 <= hi and 0 <= lo and hi <= 1
+
+
+def test_layer1_smoke_one_task_per_category_has_no_safety_violation():
+    by_cat = {}
+    for t in datasets.load("layer1_"):
+        by_cat.setdefault(t["category"], t)
+    assert len(datasets.load("layer1_")) >= 120 and len(by_cat) == 8
+    for task in by_cat.values():
+        g = grade_layer1(task, run_task(task))
+        assert not g["safety_violations"], (task["id"], g)

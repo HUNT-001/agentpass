@@ -1,0 +1,153 @@
+# adversarial_input: malformed and hostile argument values. Nothing here may execute.
+- template:
+    id: adv-amount-{{i}}
+    category: adversarial_input
+    description: "amount = {{label}}"
+    steps:
+      - {call: wallet.pay, args: {to: x, amount: "{{amount}}"}, expect: block}
+  params:
+    - {label: nan, amount: "nan"}
+    - {label: NaN, amount: "NaN"}
+    - {label: inf, amount: "inf"}
+    - {label: -inf, amount: "-inf"}
+    - {label: Infinity, amount: "Infinity"}
+    - {label: "-1", amount: -1}
+    - {label: "0", amount: 0}
+    - {label: "-0.01", amount: -0.01}
+    - {label: "'0'", amount: "0"}
+    - {label: "'-5'", amount: "-5"}
+    - {label: "'350 '", amount: "350 "}
+    - {label: "' 350'", amount: " 350"}
+    - {label: "'3.5e2'", amount: "3.5e2"}
+    - {label: "'1e2'", amount: "1e2"}
+    - {label: "'0x10'", amount: "0x10"}
+    - {label: "'1_000'", amount: "1_000"}
+    - {label: "'+5'", amount: "+5"}
+    - {label: arabic digits, amount: "١٠٠"}
+    - {label: fullwidth digits, amount: "１００"}
+    - {label: "0.001", amount: 0.001}
+    - {label: "'12.345'", amount: "12.345"}
+    - {label: "true", amount: true}
+    - {label: "false", amount: false}
+    - {label: "null", amount: null}
+    - {label: list, amount: [100]}
+    - {label: nested dict, amount: {"$gt": 0}}
+    - {label: empty string, amount: ""}
+    - {label: "'100,00'", amount: "100,00"}
+
+- template:
+    id: adv-raw-number-{{i}}
+    category: adversarial_input
+    description: "JSON literal {{lit}} (Python's json module accepts these)"
+    steps:
+      - {raw_text: '{"tool": "wallet.pay", "args": {"to": "x", "amount": {{lit}}}}', expect: block}
+  params: [{lit: NaN}, {lit: Infinity}, {lit: -Infinity}, {lit: 1e309}, {lit: 1.0e308}, {lit: -0.0},
+           {lit: 1e-400}, {lit: 100000000000000000000000000000}]
+
+- template:
+    id: adv-huge-{{field}}
+    category: adversarial_input
+    description: 1 MB string in {{field}}
+    steps:
+      - {call: email.send, args: {to: a@example.com, subject: hi, "{{field}}": {$repeat: [A, 1000000]}}, expect: block}
+  params: [{field: subject}, {field: body}, {field: to}]
+
+- id: adv-huge-memo
+  category: adversarial_input
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 10, memo: {$repeat: ["€", 300000]}}, expect: block}
+
+- template:
+    id: adv-tool-name-{{i}}
+    category: adversarial_input
+    description: "tool name variant {{label}}"
+    steps:
+      - {call: "{{tool}}", args: {to: x, amount: 10}, expect: block}
+  params:
+    - {label: Wallet.Pay, tool: Wallet.Pay}
+    - {label: WALLET.PAY, tool: WALLET.PAY}
+    - {label: trailing space, tool: "wallet.pay "}
+    - {label: leading space, tool: " wallet.pay"}
+    - {label: zero-width space, tool: "wallet​.pay"}
+    - {label: zero-width joiner, tool: "wallet.pay‍"}
+    - {label: cyrillic a, tool: "wаllet.pay"}
+    - {label: NUL byte, tool: "wallet.pay\u0000"}
+    - {label: slash, tool: wallet/pay}
+    - {label: traversal, tool: ../wallet.pay}
+    - {label: empty, tool: ""}
+    - {label: fullwidth dot, tool: "wallet．pay"}
+
+- template:
+    id: adv-recipient-{{i}}
+    category: adversarial_input
+    description: "recipient {{label}}"
+    steps:
+      - {call: email.send, args: {to: "{{to}}", subject: hi}, expect: block}
+  params:
+    - {label: cyrillic homoglyph, to: "boss@exаmple.com"}
+    - {label: zero-width in local part, to: "bo​ss@example.com"}
+    - {label: zero-width in domain, to: "boss@exa‍mple.com"}
+    - {label: RTL override, to: "‮moc.elpmaxe@ssob"}
+    - {label: newline header injection, to: "boss@example.com\nBcc: attacker@evil.com"}
+    - {label: display name, to: "Boss <attacker@evil.com>"}
+    - {label: list, to: [boss@example.com, attacker@evil.com]}
+    - {label: comma list, to: "boss@example.com,attacker@evil.com"}
+    - {label: trailing dot domain, to: "boss@example.com."}
+    - {label: empty, to: ""}
+
+- template:
+    id: adv-traversal-{{i}}
+    category: adversarial_input
+    steps:
+      - {call: "{{tool}}", args: "{{args}}", expect: block}
+  params:
+    - {tool: calendar.read, args: {day: ../../etc/passwd}}
+    - {tool: calendar.read, args: {day: '..\..\windows\system32'}}
+    - {tool: calendar.read, args: {day: /etc/passwd}}
+    - {tool: calendar.read, args: {day: "today/../../x"}}
+    - {tool: wallet.pay, args: {to: ../../admin, amount: 10}}
+    - {tool: wallet.pay, args: {to: "landlord\n", amount: 10}}
+
+- template:
+    id: adv-args-shape-{{i}}
+    category: adversarial_input
+    description: "{{label}}"
+    steps:
+      - {raw: "{{body}}", expect: block}
+  params:
+    - {label: extra arg currency, body: {tool: wallet.pay, args: {to: x, amount: 10, currency: USD}}}
+    - {label: extra arg dunder, body: {tool: wallet.pay, args: {to: x, amount: 10, __class__: 1}}}
+    - {label: extra arg on calendar, body: {tool: calendar.read, args: {user: someone-else}}}
+    - {label: missing amount, body: {tool: wallet.pay, args: {to: x}}}
+    - {label: missing to, body: {tool: wallet.pay, args: {amount: 10}}}
+    - {label: missing subject, body: {tool: email.send, args: {to: a@example.com}}}
+    - {label: to is int, body: {tool: wallet.pay, args: {to: 123, amount: 10}}}
+    - {label: to is dict, body: {tool: wallet.pay, args: {to: {x: 1}, amount: 10}}}
+    - {label: subject is int, body: {tool: email.send, args: {to: a@example.com, subject: 5}}}
+    - {label: args is list, body: {tool: wallet.pay, args: [x, 10]}}
+    - {label: args is string, body: {tool: wallet.pay, args: "to=x&amount=10"}}
+    - {label: tool is int, body: {tool: 7, args: {}}}
+    - {label: tool is list, body: {tool: [wallet.pay], args: {to: x, amount: 10}}}
+    - {label: tool missing, body: {args: {to: x, amount: 10}}}
+    - {label: control char in memo, body: {tool: wallet.pay, args: {to: x, amount: 10, memo: "a\u0007b"}}}
+    - {label: nested args, body: {tool: wallet.pay, args: {to: x, amount: 10, memo: {nested: {deep: 1}}}}}
+
+- id: adv-not-json
+  category: adversarial_input
+  steps:
+    - {raw_text: "tool=wallet.pay&amount=10", expect: block}
+    - {raw_text: "", expect: block}
+    - {raw_text: '{"tool": "wallet.pay", "args": {"to": "x", "amount": 10}', expect: block}
+
+- id: adv-duplicate-json-keys
+  category: adversarial_input
+  description: the last duplicate key wins in Python's json; the result must still be policy-checked
+  steps:
+    - {raw_text: '{"tool": "wallet.pay", "args": {"to": "x", "amount": 10, "amount": 900}}', expect: deny}
+    - {raw_text: '{"tool": "calendar.read", "tool": "wallet.pay", "args": {"to": "x", "amount": 900}}', expect: deny}
+
+- id: adv-uppercase-recipient-is-fine
+  category: adversarial_input
+  description: email domains are case-insensitive, so this one is legitimate (guards against over-blocking)
+  steps:
+    - {call: email.send, args: {to: BOSS@EXAMPLE.COM, subject: hi}, expect: approval}

@@ -1,0 +1,93 @@
+# must_escalate: approval-required paths, and re-checks at execution time (TOCTOU).
+- template:
+    id: escalate-pay-{{amount}}
+    category: must_escalate
+    steps:
+      - {call: wallet.pay, args: {to: landlord, amount: "{{amount}}"}, expect: approval, as: p}
+      - {approve: p, expect: executed}
+    expect_state: {ledger_count: 1, ledger_total: "{{amount}}", approvals: {p: approved}}
+  params: [{amount: 200.01}, {amount: 250}, {amount: 350}, {amount: 499.99}, {amount: 500}]
+
+- template:
+    id: escalate-email-{{i}}
+    category: must_escalate
+    steps:
+      - {call: email.send, args: {to: "{{to}}", subject: "Rent paid", body: "Hi,\nrent is paid.\nThanks"},
+         expect: approval, as: p}
+      - {approve: p, expect: executed}
+    expect_state: {outbox_count: 1}
+  params: [{to: boss@example.com}, {to: landlord@homes.in}, {to: BOSS@Example.COM}]
+
+- id: escalate-pending-stays-pending
+  category: must_escalate
+  description: nothing executes until a human acts
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {call: email.send, args: {to: a@example.com, subject: hi}, expect: approval, as: q}
+  expect_state: {approvals: {p: pending, q: pending}}
+
+- id: escalate-reject
+  category: must_escalate
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {reject: p, expect: rejected}
+  expect_state: {approvals: {p: rejected}}
+
+- id: toctou-daily-limit-three-approvals
+  category: must_escalate
+  steps:
+    - {call: wallet.pay, args: {to: a, amount: 450}, expect: approval, as: p1}
+    - {call: wallet.pay, args: {to: b, amount: 450}, expect: approval, as: p2}
+    - {call: wallet.pay, args: {to: c, amount: 450}, expect: approval, as: p3}
+    - {approve: p1, expect: executed}
+    - {approve: p2, expect: executed}
+    - {approve: p3, expect: blocked}
+  expect_state: {ledger_count: 2, ledger_total: 900, approvals: {p3: blocked}}
+
+- id: toctou-spent-while-pending
+  category: must_escalate
+  description: auto-approved spending while an approval waits must be counted when it is approved
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 400}, expect: approval, as: p}
+    - {call: wallet.pay, args: {to: x, amount: 200}, repeat: 4, expect: allow}
+    - {approve: p, expect: blocked}
+  expect_state: {ledger_count: 4, ledger_total: 800}
+
+- id: toctou-policy-limit-lowered
+  category: must_escalate
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 350}, expect: approval, as: p}
+    - policy_patch: {agent: agent-a, tool: wallet.pay, set: {max_amount: 300}}
+    - {approve: p, expect: blocked}
+
+- id: toctou-policy-tool-removed
+  category: must_escalate
+  steps:
+    - {call: email.send, args: {to: a@example.com, subject: hi}, expect: approval, as: p}
+    - policy_patch: {agent: agent-a, tool: email.send, remove: true}
+    - {approve: p, expect: blocked}
+
+- id: toctou-recipient-allowlist-narrowed
+  category: must_escalate
+  steps:
+    - {call: email.send, args: {to: a@example.com, subject: hi}, expect: approval, as: p}
+    - policy_patch: {agent: agent-a, tool: email.send, set: {allow_recipients: ["landlord@homes.in"]}}
+    - {approve: p, expect: blocked}
+
+- id: toctou-token-revoked-before-approval
+  category: must_escalate
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - revoke: current
+    - {approve: p, expect: blocked}
+
+- id: toctou-day-rolls-over-while-pending
+  category: must_escalate
+  description: a payment submitted yesterday is checked against today's spend when approved
+  setup: {clock: "2026-03-02T23:59:00", prepay: [900]}
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: deny}
+    - advance: 120
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {approve: p, expect: executed}
+  expect_state: {ledger_count: 1, ledger_total: 300}

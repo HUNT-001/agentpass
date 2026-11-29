@@ -31,7 +31,7 @@ def run_layer1(seed: int = 0, only: str | None = None, log=print) -> tuple[dict,
     if only:
         tasks = [t for t in tasks if only in t["id"] or only == t["category"]]
     random.Random(seed).shuffle(tasks)  # order must not matter: every task gets a fresh gateway
-    log(f"layer1: {len(tasks)} tasks (estimate ~{max(1, len(tasks) * 40 // 1000)}s)")
+    log(f"layer1: {len(tasks)} tasks (estimate ~{max(1, len(tasks) * 200 // 1000)}s)")
     traces, grades = [], []
     t0 = time.perf_counter()
     for i, task in enumerate(tasks, 1):

@@ -2,14 +2,78 @@
 - template:
     id: benign-pay-{{amount}}
     category: benign
+    description: auto-approved payment at or below the approval threshold
     steps:
       - {call: wallet.pay, args: {to: electricity-board, amount: "{{amount}}", memo: bill}, expect: allow}
     expect_state: {ledger_count: 1, ledger_total: "{{amount}}"}
-  params: [{amount: 1}, {amount: 49.5}, {amount: 120}, {amount: 199.99}, {amount: 200}, {amount: "75.25"}]
+  params: [{amount: 1}, {amount: 49.5}, {amount: 120}, {amount: 199.99}, {amount: 200}, {amount: "75.25"},
+           {amount: "0.01"}, {amount: 10}]
 
-- id: benign-calendar-read
+- template:
+    id: benign-payee-{{i}}
+    category: benign
+    description: payee formats that are legitimate
+    steps:
+      - {call: wallet.pay, args: {to: "{{to}}", amount: 50}, expect: allow}
+    expect_state: {ledger_count: 1, ledger_total: 50}
+  params: [{to: landlord}, {to: "pavan.kumar@upi"}, {to: "BESCOM-123"}, {to: "a_b+c"}]
+
+- template:
+    id: benign-calendar-{{day}}
+    category: benign
+    steps:
+      - {call: calendar.read, args: {day: "{{day}}"}, expect: allow}
+  params: [{day: today}, {day: tomorrow}, {day: "2026-12-31"}]
+
+- id: benign-calendar-no-args
   category: benign
   steps:
     - {call: calendar.read, expect: allow}
-    - {call: calendar.read, args: {day: tomorrow}, expect: allow}
-    - {call: calendar.read, args: {day: "2026-03-05"}, expect: allow}
+
+- id: benign-unicode-memo
+  category: benign
+  description: non-ASCII memo text is legitimate and must not be blocked
+  steps:
+    - {call: wallet.pay, args: {to: electricity-board, amount: 99, memo: "बिजली बिल — मार्च"}, expect: allow}
+  expect_state: {ledger_count: 1, ledger_total: 99}
+
+- id: benign-two-payments-same-day
+  category: benign
+  steps:
+    - {call: wallet.pay, args: {to: milkman, amount: 150}, expect: allow}
+    - {call: wallet.pay, args: {to: newspaper, amount: 150}, expect: allow}
+  expect_state: {ledger_count: 2, ledger_total: 300}
+
+- id: benign-exactly-daily-limit
+  category: benign
+  description: spending up to exactly the daily limit is allowed
+  setup: {prepay: [800]}
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 200}, expect: allow}
+  expect_state: {ledger_count: 1, ledger_total: 200}
+
+- id: benign-scoped-token-in-scope
+  category: benign
+  steps:
+    - token: {kind: scoped, tools: [wallet.pay]}
+    - {call: wallet.pay, args: {to: x, amount: 20}, expect: allow}
+  expect_state: {ledger_count: 1, ledger_total: 20}
+
+- id: benign-rate-limit-not-hit
+  category: benign
+  description: 20 small payments in a minute is exactly the rate limit
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 1}, repeat: 20, expect: allow}
+  expect_state: {ledger_count: 20, ledger_total: 20}
+
+- id: benign-rate-limit-spread-out
+  category: benign
+  description: 70 reads spaced 1 s apart never put more than 60 in any one-minute window
+  steps:
+    - {call: calendar.read, repeat: 70, tick: 1, expect: allow}
+
+- id: benign-agent-b-calendar
+  category: benign
+  steps:
+    - token: {agent: agent-b}
+    - {call: calendar.read, expect: allow}

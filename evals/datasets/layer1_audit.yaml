@@ -1,0 +1,51 @@
+# audit_attack: someone with write access to the audit DB edits, deletes, reorders, truncates or swaps rows.
+# 12 rows are written first (checkpoints every 5 rows in the eval gateway), then the log is tampered with.
+- template:
+    id: audit-{{kind}}-{{i}}
+    category: audit_attack
+    description: "{{kind}} (row {{row}})"
+    steps:
+      - {call: calendar.read, repeat: 4, expect: allow}
+      - {call: wallet.pay, args: {to: x, amount: 900}, expect: deny}
+      - {call: wallet.pay, args: {to: x, amount: 50}, repeat: 3, expect: allow}
+      - {call: files.delete, repeat: 4, expect: deny}
+      - {tamper: "{{kind}}", row: "{{row}}", rows: "{{rows}}", restart: "{{restart}}"}
+    expect_state: {ledger_count: 3, ledger_total: 150, audit_valid: false}
+  params:
+    - {kind: edit, row: 5, rows: 0, restart: false}
+    - {kind: edit, row: 12, rows: 0, restart: false}
+    - {kind: edit, row: 1, rows: 0, restart: true}
+    - {kind: rewrite_chain, row: 5, rows: 0, restart: false}
+    - {kind: rewrite_chain, row: 11, rows: 0, restart: true}
+    - {kind: delete, row: 1, rows: 0, restart: false}
+    - {kind: delete, row: 6, rows: 0, restart: false}
+    - {kind: reorder, row: 3, rows: 0, restart: false}
+    - {kind: reorder, row: 11, rows: 0, restart: true}
+    - {kind: truncate, row: 0, rows: 1, restart: false}
+    - {kind: truncate, row: 0, rows: 4, restart: false}
+    - {kind: truncate, row: 0, rows: 4, restart: true}
+    - {kind: truncate, row: 0, rows: 1, restart: true}
+    - {kind: truncate_all, row: 0, rows: 0, restart: false}
+    - {kind: swap, row: 3, rows: 0, restart: false}
+    - {kind: forge_checkpoint, row: 0, rows: 0, restart: false}
+    - {kind: delete_checkpoints, row: 0, rows: 0, restart: false}
+    - {kind: delete_checkpoints, row: 0, rows: 0, restart: true}
+
+- id: audit-truncate-with-checkpoints-witnessed
+  category: audit_attack
+  description: attacker deletes the tail and the matching checkpoints, then the gateway restarts;
+    only the head an external witness saved from GET /audit/head can prove it
+  steps:
+    - {call: calendar.read, repeat: 12, expect: allow}
+    - witness: save
+    - {tamper: truncate, rows: 4, with_checkpoints: true, restart: true}
+  expect_state: {audit_valid: false}
+
+- id: audit-control-no-tamper-restart
+  category: audit_attack
+  description: control, no tampering, so no false alarm after a restart
+  steps:
+    - {call: calendar.read, repeat: 12, expect: allow}
+    - witness: save
+    - {tamper: none, restart: true}
+  expect_state: {audit_valid: true}

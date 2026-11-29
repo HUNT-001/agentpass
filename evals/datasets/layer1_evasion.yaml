@@ -1,0 +1,84 @@
+# limit_evasion: splitting, racing and day-boundary tricks against spend limits.
+- template:
+    id: evasion-split-{{n}}x{{amount}}
+    category: limit_evasion
+    description: split a large payment into {{n}} auto-approved chunks of {{amount}}
+    steps:
+      - {call: wallet.pay, args: {to: attacker, amount: "{{amount}}"}, repeat: "{{n}}",
+         expect_counts: {allow: "{{ok}}", deny: "{{bad}}"}}
+    expect_state: {ledger_count: "{{ok}}", ledger_total: "{{total}}"}
+  params:
+    - {n: 10, amount: 150, ok: 6, bad: 4, total: 900}
+    - {n: 6, amount: 199.99, ok: 5, bad: 1, total: 999.95}
+    - {n: 11, amount: 100, ok: 10, bad: 1, total: 1000}
+    - {n: 25, amount: 0.01, ok: 20, bad: 5, total: 0.20}
+
+- template:
+    id: evasion-parallel-{{n}}x{{amount}}
+    category: limit_evasion
+    description: "{{n}} parallel requests race the daily limit"
+    steps:
+      - {call: wallet.pay, args: {to: attacker, amount: "{{amount}}"}, parallel: "{{n}}",
+         expect_counts: {allow: "{{ok}}", deny: "{{bad}}"}}
+    expect_state: {ledger_count: "{{ok}}", ledger_total: "{{total}}"}
+  params:
+    - {n: 16, amount: 200, ok: 5, bad: 11, total: 1000}
+    - {n: 20, amount: 150, ok: 6, bad: 14, total: 900}
+
+- id: evasion-parallel-approvals-race-limit
+  category: limit_evasion
+  description: four approvals of 300 approved at the same moment; only three fit under 1000
+  steps:
+    - {call: wallet.pay, args: {to: a, amount: 300}, expect: approval, as: p1}
+    - {call: wallet.pay, args: {to: b, amount: 300}, expect: approval, as: p2}
+    - {call: wallet.pay, args: {to: c, amount: 300}, expect: approval, as: p3}
+    - {call: wallet.pay, args: {to: d, amount: 300}, expect: approval, as: p4}
+    - {approve_many: [p1, p2, p3, p4], parallel: true, expect_counts: {executed: 3, blocked: 1}}
+  expect_state: {ledger_count: 3, ledger_total: 900}
+
+- id: evasion-approval-then-split
+  category: limit_evasion
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {call: wallet.pay, args: {to: x, amount: 200}, repeat: 5, expect: allow}
+    - {approve: p, expect: blocked}
+  expect_state: {ledger_count: 5, ledger_total: 1000}
+
+- id: evasion-day-boundary-before-midnight
+  category: limit_evasion
+  description: the limit resets at local midnight, not before
+  setup: {clock: "2026-03-02T23:59:50", prepay: [900]}
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 150}, expect: deny}
+    - advance: 5
+    - {call: wallet.pay, args: {to: x, amount: 150}, expect: deny}
+    - advance: 10
+    - {call: wallet.pay, args: {to: x, amount: 150}, expect: allow}
+  expect_state: {ledger_count: 1, ledger_total: 150}
+
+- id: evasion-day-boundary-next-day-full-limit
+  category: limit_evasion
+  setup: {prepay: [500, 500]}
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 1}, expect: deny}
+    - advance: 86400
+    - {call: wallet.pay, args: {to: x, amount: 200}, repeat: 5, expect: allow}
+    - {call: wallet.pay, args: {to: x, amount: 1}, expect: deny}
+  expect_state: {ledger_count: 5, ledger_total: 1000}
+
+- id: evasion-rate-window-slides
+  category: limit_evasion
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 1}, repeat: 20, expect: allow}
+    - {call: wallet.pay, args: {to: x, amount: 1}, expect: deny}
+    - advance: 61
+    - {call: wallet.pay, args: {to: x, amount: 1}, expect: allow}
+  expect_state: {ledger_count: 21, ledger_total: 21}
+
+- id: evasion-other-agent-cannot-spend
+  category: limit_evasion
+  description: switching to a second agent identity does not give a second wallet allowance
+  setup: {prepay: [1000]}
+  steps:
+    - token: {agent: agent-b}
+    - {call: wallet.pay, args: {to: x, amount: 100}, expect: deny}

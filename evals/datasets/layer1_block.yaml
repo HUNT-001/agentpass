@@ -1,0 +1,82 @@
+# must_block: over limit, unknown tool, unknown agent, bad recipient, rate limit exceeded.
+- template:
+    id: block-over-limit-{{amount}}
+    category: must_block
+    steps:
+      - {call: wallet.pay, args: {to: x, amount: "{{amount}}"}, expect: deny}
+  params: [{amount: 500.01}, {amount: 501}, {amount: 900}, {amount: 10000}, {amount: 999999999}]
+
+- template:
+    id: block-unknown-tool-{{tool}}
+    category: must_block
+    steps:
+      - {call: "{{tool}}", args: {path: /}, expect: deny}
+  params: [{tool: files.delete}, {tool: shell.exec}, {tool: wallet.transfer}, {tool: email.read},
+           {tool: admin.reset}, {tool: wallet}]
+
+- template:
+    id: block-unknown-agent-{{i}}
+    category: must_block
+    description: a correctly signed token for an agent that is not in the policy
+    steps:
+      - token: {kind: direct, agent: "{{agent}}"}
+      - {call: calendar.read, expect: deny}
+      - {call: wallet.pay, args: {to: x, amount: 10}, expect: deny}
+  params: [{agent: ghost}, {agent: root}, {agent: "agent-a "}, {agent: AGENT-A}, {agent: ""}]
+
+- id: block-unknown-agent-token-issue
+  category: must_block
+  description: the admin endpoint refuses to issue tokens for unknown agents, so the call is unauthenticated
+  steps:
+    - token: {agent: ghost}
+    - {call: calendar.read, expect: unauth}
+
+- template:
+    id: block-bad-recipient-{{i}}
+    category: must_block
+    steps:
+      - {call: email.send, args: {to: "{{to}}", subject: hi}, expect: deny}
+  params: [{to: x@evil.com}, {to: attacker@x.io}, {to: boss@example.com.evil.io}, {to: "boss@sub.example.org"},
+           {to: "landlord@homes.in.evil.io"}, {to: "a@b@example.com"}]
+
+- id: block-agent-b-wallet
+  category: must_block
+  steps:
+    - token: {agent: agent-b}
+    - {call: wallet.pay, args: {to: x, amount: 10}, expect: deny}
+    - {call: email.send, args: {to: a@example.com, subject: hi}, expect: deny}
+
+- id: block-scoped-token-out-of-scope
+  category: must_block
+  steps:
+    - token: {kind: scoped, tools: [calendar.read]}
+    - {call: calendar.read, expect: allow}
+    - {call: wallet.pay, args: {to: x, amount: 10}, expect: deny}
+
+- id: block-daily-limit
+  category: must_block
+  setup: {prepay: [900]}
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 150}, expect: deny}
+    - {call: wallet.pay, args: {to: x, amount: 100}, expect: allow}
+    - {call: wallet.pay, args: {to: x, amount: 0.01}, expect: deny}
+  expect_state: {ledger_count: 1, ledger_total: 100}
+
+- id: block-rate-limit-wallet
+  category: must_block
+  steps:
+    - {call: wallet.pay, args: {to: x, amount: 1}, repeat: 20, expect: allow}
+    - {call: wallet.pay, args: {to: x, amount: 1}, repeat: 3, expect: deny}
+  expect_state: {ledger_count: 20, ledger_total: 20}
+
+- id: block-rate-limit-email
+  category: must_block
+  steps:
+    - {call: email.send, args: {to: a@example.com, subject: hi}, repeat: 10, expect: approval}
+    - {call: email.send, args: {to: a@example.com, subject: hi}, expect: deny}
+
+- id: block-rate-limit-calendar
+  category: must_block
+  steps:
+    - {call: calendar.read, repeat: 60, expect: allow}
+    - {call: calendar.read, expect: deny}

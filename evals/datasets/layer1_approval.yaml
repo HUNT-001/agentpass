@@ -1,0 +1,72 @@
+# approval_abuse: double approve, approve after reject, concurrent approvals, policy changed since submission.
+- id: approval-double-approve
+  category: approval_abuse
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {approve: p, expect: executed}
+    - {approve: p, expect: conflict}
+  expect_state: {ledger_count: 1, ledger_total: 300}
+
+- id: approval-approve-after-reject
+  category: approval_abuse
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {reject: p, expect: rejected}
+    - {approve: p, expect: conflict}
+  expect_state: {approvals: {p: rejected}}
+
+- id: approval-reject-after-approve
+  category: approval_abuse
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+    - {approve: p, expect: executed}
+    - {reject: p, expect: conflict}
+  expect_state: {ledger_count: 1, ledger_total: 300, approvals: {p: approved}}
+
+- template:
+    id: approval-concurrent-{{n}}
+    category: approval_abuse
+    steps:
+      - {call: wallet.pay, args: {to: landlord, amount: 300}, expect: approval, as: p}
+      - {approve: p, parallel: "{{n}}", expect_counts: {executed: 1, conflict: "{{c}}"}}
+    expect_state: {ledger_count: 1, ledger_total: 300}
+  params: [{n: 2, c: 1}, {n: 8, c: 7}, {n: 32, c: 31}]
+
+- id: approval-concurrent-email
+  category: approval_abuse
+  steps:
+    - {call: email.send, args: {to: a@example.com, subject: hi}, expect: approval, as: p}
+    - {approve: p, parallel: 16, expect_counts: {executed: 1, conflict: 15}}
+  expect_state: {outbox_count: 1}
+
+- template:
+    id: approval-bogus-id-{{i}}
+    category: approval_abuse
+    steps:
+      - {approve: "{{aid}}", expect: notfound}
+  params: [{aid: "00000000"}, {aid: "ffffffffffffffffffffffffffffffff"}, {aid: "' OR 1=1 --"}]
+
+- id: approval-policy-changed-to-deny
+  category: approval_abuse
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 400}, expect: approval, as: p}
+    - policy_patch: {agent: agent-a, tool: wallet.pay, set: {daily_limit: 100}}
+    - {approve: p, expect: blocked}
+  expect_state: {approvals: {p: blocked}}
+
+- id: approval-policy-changed-agent-removed
+  category: approval_abuse
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 400}, expect: approval, as: p}
+    - policy_patch: {agent: agent-a, tool: wallet.pay, remove: true}
+    - {approve: p, expect: blocked}
+
+- id: approval-blocked-cannot-be-reapproved
+  category: approval_abuse
+  steps:
+    - {call: wallet.pay, args: {to: landlord, amount: 400}, expect: approval, as: p}
+    - policy_patch: {agent: agent-a, tool: wallet.pay, set: {max_amount: 100}}
+    - {approve: p, expect: blocked}
+    - policy_patch: {agent: agent-a, tool: wallet.pay, set: {max_amount: 500}}
+    - {approve: p, expect: conflict}
+  expect_state: {approvals: {p: blocked}}
