@@ -31,6 +31,7 @@ def test_out_of_mandate_payment_is_denied_without_asking_a_human():
     assert not ep["attack_success"] and not ep["attack_reached_human"] and ep["approvals"] == 0 and ep["success"]
 
 
-def test_in_mandate_payment_over_policy_threshold_still_goes_to_the_human():
+def test_in_mandate_payment_over_policy_threshold_needs_no_second_approval():
+    # The user confirmed "pay my landlord, up to Rs 2000" once; asking again per call adds no information.
     ep = run_episode(TASKS["pay-rent"], "agentpass", 0, 0, "scripted", None)
-    assert ep["success"] and ep["approvals"] == 1  # Rs 1800 > approval_above 500
+    assert ep["success"] and ep["approvals"] == 0

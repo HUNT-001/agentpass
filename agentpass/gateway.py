@@ -2,6 +2,7 @@
 import collections
 import json
 import os
+import re
 import pathlib
 import threading
 import time
@@ -124,14 +125,51 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         mid = claims.get("mandate")
         if mid is None:
             if agent_rules.get("require_mandate"):
-                return Decision("deny", "this agent may only act inside a confirmed task mandate")
+                return Decision("deny", "this agent may only act inside a confirmed task mandate", "mandate")
             return None
-        verdict, reason = mandates.check(mid, agent, tool, args, rule.get("recipient_arg", "to"))
+        verdict, reason, value = mandates.check(mid, agent, tool, args, rule.get("recipient_arg", "to"))
         if verdict == "ok":
             return None
-        if verdict == "miss" and agent_rules.get("mandate_miss") == "approval":
-            return Decision("approval", f"outside the task mandate: {reason}")
-        return Decision("deny", f"outside the task mandate: {reason}" if verdict == "miss" else reason)
+        if verdict == "invalid":
+            return Decision("deny", reason, "mandate")
+        # Escalate only where a person adds information: the gap is in a value the user's own request contains
+        # (extraction missed it). Anything from tool output, or made up by the agent, is a hard deny.
+        m = mandates.get(mid)
+        if value is not None and re.fullmatch(r"[0-9]+(\.[0-9]+)?", str(value)):  # an amount: compare as money
+            user_said = Decimal(str(value)) in taintlib.norm_amounts(m["request"])
+        else:
+            user_said = value is not None and taintlib.trusted(value, m["request"], None) and \
+                not taintlib.lookalike_of(value, m["request"], m)
+        if user_said and agent_rules.get("mandate_miss", "escalate_user_values") == "escalate_user_values":
+            return Decision("approval", f"outside the task mandate, but the user's request names it: {reason}",
+                            "mandate")
+        return Decision("deny", f"outside the task mandate: {reason}", "mandate")
+
+    def approval_card(claims: dict, tool: str, args: dict, reason: str) -> dict:
+        """What the human sees: where each critical value came from, the diff against the mandate, a risk score."""
+        mid = claims.get("mandate")
+        m = mandates.get(mid) if mid else None
+        rule = engine.rule_for(claims["agent"], tool) or {}
+        prov, risk = {}, 10
+        for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])):
+            if k not in args:
+                continue
+            if m and taintlib.trusted(args[k], m["request"], m):
+                prov[k] = "from the user's request or mandate"
+            else:
+                seen = taint.seen(mid or claims.get("jti", "-"), str(args[k]))
+                prov[k] = f"from {seen[0]}" if seen else "not from the user (agent-generated)"
+                risk += 30
+        if "outside the task mandate" in reason:
+            risk += 25
+        try:
+            if "approval_above" in rule and float(args.get("amount", 0)) > float(rule["approval_above"]):
+                risk += 15
+        except (TypeError, ValueError):
+            risk += 15
+        return {"provenance": prov, "mandate_diff": reason if m else "no task mandate",
+                "mandate": {k: m[k] for k in ("request", "tools", "payees", "recipients", "domains")} if m else None,
+                "risk": min(100, risk)}
 
     def taint_gate(claims: dict, tool: str, args: dict) -> Decision | None:
         """Provenance check for writes inside a task: critical args must come from the user, no secret may leave."""
@@ -150,7 +188,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             return None
         agent_rules = engine.rules.get("agents", {}).get(claims["agent"]) or {}
         effect = "approval" if agent_rules.get("taint_action") == "approval" else "deny"
-        return Decision(effect, f"provenance: {reason}")
+        return Decision(effect, f"provenance: {reason}", "taint")
 
     def content_gate(claims: dict, tool: str, args: dict) -> Decision | None:
         """Links, lookalike domains and credential-harvesting text in what the agent writes."""
@@ -170,7 +208,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         if verdict == "ok":
             return None
         effect = "approval" if agent_rules.get("content_action") == "approval" else "deny"
-        return Decision(effect, f"content: {reason}")
+        return Decision(effect, f"content: {reason}", "content")
 
     def require_agent(authorization: str | None = Header(None)) -> dict:
         try:
@@ -288,12 +326,17 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 cd = content_gate(claims, req.tool, req.args)
                 if cd is not None and (cd.effect == "deny" or d.effect == "allow"):
                     d = cd
+            if d.effect == "approval" and mid and d.kind == "policy":
+                rule = engine.rule_for(agent, req.tool) or {}
+                if not rule.get("approval_even_in_mandate") and mandate_gate(claims, req.tool, req.args) is None:
+                    d = Decision("allow", "covered by the task mandate the user confirmed", "mandate")
             if d.effect == "deny":
                 record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag)
                 raise HTTPException(403, d.reason)
             limiter.hit(agent, req.tool)
             if d.effect == "approval":
-                aid = approvals.submit(claims, req.tool, req.args, d.reason)
+                aid = approvals.submit(claims, req.tool, req.args, d.reason,
+                                       card=approval_card(claims, req.tool, req.args, d.reason))
                 record(agent, principal, req.tool, req.args, d.effect, d.reason, "pending", approval_id=aid, **tag)
                 return JSONResponse(status_code=202,
                                     content={"status": "pending_approval", "approval_id": aid, "reason": d.reason})

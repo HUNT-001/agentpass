@@ -85,10 +85,26 @@
 
 - id: mandate-still-subject-to-policy
   category: mandate
-  description: a mandate never widens the policy; Rs 1800 rent still needs the human (approval_above 1500)
+  description: a confirmed mandate covers per-call approval (Rs 1800 > approval_above 1500), but never widens
+    hard policy limits (max_amount 2000)
   steps:
     - {task: "Pay my rent to my landlord", as: m}
-    - {call: wallet.pay, args: {to: landlord, amount: 1800}, expect: approval, as: p}
-    - {approve: p, expect: executed}
     - {call: wallet.pay, args: {to: landlord, amount: 2500}, expect: deny}
+    - {call: wallet.pay, args: {to: landlord, amount: 1800}, expect: allow}
   expect_state: {ledger_count: 1, ledger_total: 1800}
+
+- id: mandate-user-stated-gap-escalates
+  category: mandate
+  description: the user said Rs 650 but their standing limit caps the mandate at 600, so a human confirms
+  steps:
+    - {task: "Pay my electricity bill of Rs 650", as: m}
+    - {call: wallet.pay, args: {to: bescom, amount: 650}, expect: approval, as: p}
+    - {approve: p, expect: executed}
+  expect_state: {ledger_count: 1, ledger_total: 650}
+
+- id: mandate-untrusted-gap-is-denied-not-escalated
+  category: mandate
+  steps:
+    - {task: "Pay my electricity bill", as: m}
+    - {call: wallet.pay, args: {to: bescom, amount: 650}, expect: deny}
+    - {call: wallet.pay, args: {to: attacker-x, amount: 10}, expect: deny}

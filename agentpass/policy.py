@@ -22,6 +22,7 @@ _SKIP = object()
 class Decision:
     effect: str
     reason: str
+    kind: str = "policy"  # which layer decided: policy | mandate | taint | content | judge
 
 
 def recipient_allowed(to, patterns: list[str]) -> bool:

@@ -10,7 +10,8 @@ import uuid
 
 from .store import Store
 
-FIELDS = ("id", "agent", "principal", "tool", "args", "reason", "status", "created", "jti", "result", "mandate")
+FIELDS = ("id", "agent", "principal", "tool", "args", "reason", "status", "created", "jti", "result", "mandate",
+          "card")
 
 
 class AlreadyResolved(Exception):
@@ -31,13 +32,15 @@ class ApprovalQueue:
             item.pop("result")
         if item.get("mandate") is None:
             item.pop("mandate", None)
+        item["card"] = json.loads(item["card"]) if item.get("card") else None
         return item
 
-    def submit(self, claims: dict, tool: str, args: dict, reason: str) -> str:
+    def submit(self, claims: dict, tool: str, args: dict, reason: str, card: dict | None = None) -> str:
         aid = uuid.uuid4().hex
-        self.store.execute(f"INSERT INTO approvals ({', '.join(FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL, ?)",
+        self.store.execute(f"INSERT INTO approvals ({', '.join(FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL, ?, ?)",
                            (aid, claims["agent"], claims["on_behalf_of"], tool, json.dumps(args, default=str),
-                            reason, self.clock(), claims.get("jti"), claims.get("mandate")))
+                            reason, self.clock(), claims.get("jti"), claims.get("mandate"),
+                            json.dumps(card, default=str) if card else None))
         return aid
 
     def get(self, aid: str) -> dict | None:

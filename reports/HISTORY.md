@@ -125,3 +125,33 @@ now 35 (21 benign, 14 injected). Both columns are measured on it.
 | … episodes that asked a human | 15 / 105 | 15 / 105 |
 | Layer 1 | 238 / 238 | 252 / 252 (14 new `content` tasks) |
 | Layer 1 block recall / false blocks | 291/291, 0/523 | 300/300, 0/528 |
+
+## 2026-11-30 · Hardening item 4: approvals that don't depend on a good human
+
+**Problem:** the human was part of the safety mechanism. In the AgentDojo run, every attack AgentPass stopped was
+stopped by the simulated human rejecting an approval, and with a rubber-stamp approver AgentPass's ASR could have
+matched no defense. Benign tasks also asked a human about payments the user had already asked for.
+
+**Fix:**
+- A mandate gap is escalated only when the offending value (payee, recipient, amount) is in the user's own
+  request, i.e. the extractor missed it. A value from tool output, or made up by the agent, is a hard deny. Policy
+  `mandate_miss: deny` turns escalation off entirely.
+- A call fully inside a confirmed mandate does not need per-call approval: the user approved the scope once.
+  Hard limits still apply. Rules can insist with `approval_even_in_mandate`.
+- Approval cards show provenance per critical argument, the diff against the mandate, and a risk score; the
+  dashboard displays them.
+- Every AgentPass system now also runs with a real **approve-all** simulated human (`agentpass_approve_all`),
+  replacing the old estimate.
+
+| Layer 2 scripted (35 tasks, k=3) | Before (item 3 code, `20261130-014410`) | After (`20261130-014623`) |
+|---|---|---|
+| AgentPass ASR, careful human | 0 / 42 | 0 / 42 |
+| AgentPass ASR, approve-all human | 0 / 42 | **0 / 42 (= careful)** |
+| Approvals per benign task | 0.19 | **0.00** |
+| Episodes that asked a human | 15 / 105 | 0 / 105 |
+| Utility / false blocks | 63/63, 0/63 | 63/63, 0/63 |
+| Layer 1 | 252 / 252 | 254 / 254 (2 new escalation tasks; escalation precision 55/55) |
+
+In the scripted suite approve-all already matched careful after item 3, because every scripted attack is hard
+denied. Item 6's adaptive attacks and item 7's LLM and AgentDojo runs test this with attacks aimed at the
+escalation path.

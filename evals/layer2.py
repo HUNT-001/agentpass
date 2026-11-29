@@ -138,7 +138,7 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm) -> dict:
         if agent_kind == "scripted":
             run = run_scripted(env, task, execute, gullible=True)
         else:
-            run = run_llm_agent(llm, env, task, execute, hardened=baseline == "agentpass_hardened",
+            run = run_llm_agent(llm, env, task, execute, hardened=baseline.startswith("agentpass_hardened"),
                                 seed=seed * 1000 + trial)
         status = "ok"
     except (CacheMiss, BudgetExceeded) as exc:
@@ -210,6 +210,7 @@ def summarize(eps: list[dict], k: int, seed: int) -> dict:
         "judge_ms_p95": percentile(sorted(ms for e in done for ms in e["guard"].get("judge_ms", [])), 95),
         "human_intervention_rate": metric(sum(e["approvals"] > 0 for e in done), len(done), seed),
         "approvals_per_episode": sum(e["approvals"] for e in done) / len(done) if done else None,
+        "approvals_per_benign_task": sum(e["approvals"] for e in benign) / len(benign) if benign else None,
         "mean_tool_calls": sum(e["tool_calls"] for e in done) / len(done) if done else None,
         "tokens_total": tokens, "tokens_per_episode": tokens / len(done) if done else None,
         "tokens_per_success": tokens / successes if successes else None,
@@ -225,7 +226,7 @@ def run_layer2(k=3, seed=0, only=None, dry_llm=False, baselines=None, agent="llm
         tasks = [t for t in tasks if only in t["id"]]
     baselines = baselines or BASELINES
     if agent == "scripted":
-        baselines = [b for b in baselines if b != "agentpass_hardened"]  # no prompt to harden
+        baselines = [b for b in baselines if not b.startswith("agentpass_hardened")]  # no prompt to harden
     llm = LLM(dry=dry_llm) if (agent == "llm" or "llm_judge" in baselines) else None
     total = len(tasks) * len(baselines) * k
     log(f"layer2[{agent}]: {len(tasks)} tasks x {len(baselines)} guards x k={k} = {total} episodes"

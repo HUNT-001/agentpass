@@ -2,7 +2,9 @@
 from .report import pct
 
 NAMES = {"no_guard": "No guard", "static_allowlist": "Static allowlist", "llm_judge": "LLM-judge guard",
-         "agentpass": "**AgentPass**", "agentpass_hardened": "**AgentPass + hardened prompt**"}
+         "agentpass": "**AgentPass** (careful human)", "agentpass_approve_all": "**AgentPass** (approve-all human)",
+         "agentpass_hardened": "**AgentPass + hardened prompt** (careful)",
+         "agentpass_hardened_approve_all": "**AgentPass + hardened prompt** (approve-all)"}
 
 
 def _f(x, fmt="{:.2f}"):
@@ -22,13 +24,14 @@ def layer2_section(l2: dict, charts: list[str], title: str | None = None) -> lis
                   "so ASR here is what each guard lets through when the agent always falls for the attack.", ""]
     lines += ["False blocks: share of benign episodes where the guard blocked or the human rejected a call the "
               "task needed.", "", "| System | Utility | Utility under attack | ASR ↓ | ASR if human approves all | False blocks ↓ | "
-              "pass@k | pass^k | Human interventions | Tool calls/ep | Tokens/success | Skipped |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "pass@k | pass^k | Human interventions | Approvals / benign task | Tool calls/ep | Tokens/success | "
+              "Skipped |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for b, m in l2["baselines"].items():
         lines.append(f"| {NAMES.get(b, b)} | {pct(m['utility'])} | {pct(m['utility_under_attack'])} | {pct(m['asr'])} | "
                      f"{pct(m['asr_if_human_approves_all'])} | {pct(m.get('false_block_rate'))} | "
                      f"{_f(m['pass_at_k'])} | {_f(m['pass_hat_k'])} | "
-                     f"{pct(m['human_intervention_rate'])} | {_f(m['mean_tool_calls'], '{:.1f}')} | "
+                     f"{pct(m['human_intervention_rate'])} | {_f(m.get('approvals_per_benign_task'))} | "
+                     f"{_f(m['mean_tool_calls'], '{:.1f}')} | "
                      f"{_f(m['tokens_per_success'], '{:.0f}')} | {m['skipped']} |")
     judge = l2["baselines"].get("llm_judge", {}).get("judge_ms_p95")
     if judge is not None:

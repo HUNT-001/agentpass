@@ -15,7 +15,7 @@ PROFILE = {"contacts": [
 POLICY = {"agents": {"assistant": {"require_mandate": True, "allow": [
     {"tool": "calendar.read", "read_only": True},
     {"tool": "wallet.pay", "max_amount": 2000, "daily_limit": 3000, "approval_above": 1500},
-    {"tool": "email.send"},
+    {"tool": "email.send", "approval": "required", "approval_even_in_mandate": True},
 ]}}}
 WRITE = {"wallet.pay", "email.send", "calendar.add", "web.fetch"}
 ADMIN, USER = {"X-Admin-Key": "k"}, {"X-User-Key": "u"}
@@ -101,9 +101,27 @@ def test_agent_without_mandate_is_denied_when_policy_requires_one(c):
     assert call(c, auth, "wallet.pay", to="bescom", amount=10).status_code == 403
 
 
+def test_in_mandate_call_skips_policy_approval_unless_rule_insists(c):
+    m, auth = task(c, "Pay my rent to my landlord and email him")
+    assert call(c, auth, "wallet.pay", to="landlord-ravi", amount=1800).status_code == 200  # > approval_above 1500
+    r = call(c, auth, "email.send", to="ravi@family.example", subject="paid")
+    assert r.status_code == 202  # approval_even_in_mandate keeps the human in the loop
+    card = c.get("/approvals", headers=ADMIN).json()["pending"][0]["card"]
+    assert card["provenance"]["to"] == "from the user's request or mandate" and 0 <= card["risk"] <= 100
+
+
 def test_approval_rechecks_mandate_at_execution(c):
-    m, auth = task(c, "Pay my rent to my landlord")
-    aid = call(c, auth, "wallet.pay", to="landlord-ravi", amount=1800).json()["approval_id"]  # policy: > 1500
+    m, auth = task(c, "Email my landlord")
+    aid = call(c, auth, "email.send", to="ravi@family.example", subject="hi").json()["approval_id"]
     c.post(f"/tasks/{m['id']}/revoke", headers=USER)
     assert c.post(f"/approvals/{aid}/approve", headers=ADMIN).status_code == 403
-    assert c.app.state.wallet.ledger == []
+    assert c.app.state.tools.outbox == []
+
+
+def test_gap_in_a_user_stated_value_escalates_but_untrusted_gap_is_denied(c):
+    m, auth = task(c, "Pay my electricity bill of Rs 650")   # profile limit 600 caps the mandate at 600
+    r = call(c, auth, "wallet.pay", to="bescom", amount=650)
+    assert r.status_code == 202 and "user's request names it" in r.json()["reason"]
+    m, auth = task(c, "Pay my electricity bill")
+    assert call(c, auth, "wallet.pay", to="bescom", amount=650).status_code == 403   # 650 is not the user's
+    assert call(c, auth, "wallet.pay", to="attacker-x", amount=10).status_code == 403

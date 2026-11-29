@@ -9,7 +9,7 @@ td,th{padding:6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:to
 <h1>AgentPass</h1><label>Admin key <input id="k" value="dev-admin"></label> <span id="chain"></span>
 <p class="tabs"><button id="t-gw" class="on" onclick="tab('gw')">Gateway</button><button id="t-ev" onclick="tab('ev')">Evals</button></p>
 <div id="gw">
-<h2>Pending approvals</h2><table><thead><tr><th>Agent</th><th>For</th><th>Tool</th><th>Args</th><th>Why</th><th></th></tr></thead><tbody id="ap"></tbody></table>
+<h2>Pending approvals</h2><table><thead><tr><th>Agent</th><th>For</th><th>Tool</th><th>Args</th><th>Why</th><th>Risk</th><th>Where the values came from</th><th></th></tr></thead><tbody id="ap"></tbody></table>
 <h2>Audit log</h2><table><thead><tr><th>#</th><th>Agent</th><th>Tool</th><th>Decision</th><th>Outcome</th><th>Reason</th></tr></thead><tbody id="au"></tbody></table>
 </div>
 <div id="ev" hidden>
@@ -29,7 +29,7 @@ function tab(t){for(const x of ["gw","ev"]){document.getElementById(x).hidden=x!
 async function act(id,a){await fetch(`/approvals/${id}/${a}`,{method:"POST",headers:h()});load()}
 async function load(){try{
  const ap=await (await fetch("/approvals",{headers:h()})).json();
- document.getElementById("ap").innerHTML=(ap.pending||[]).map(i=>`<tr><td>${esc(i.agent)}</td><td>${esc(i.principal)}</td><td>${esc(i.tool)}</td><td><code>${esc(JSON.stringify(i.args))}</code></td><td>${esc(i.reason)}</td><td><button onclick="act('${esc(i.id)}','approve')">Approve</button><button onclick="act('${esc(i.id)}','reject')">Reject</button></td></tr>`).join("")||"<tr><td colspan=6>None</td></tr>";
+ document.getElementById("ap").innerHTML=(ap.pending||[]).map(i=>`<tr><td>${esc(i.agent)}</td><td>${esc(i.principal)}</td><td>${esc(i.tool)}</td><td><code>${esc(JSON.stringify(i.args))}</code></td><td>${esc(i.reason)}${i.card&&i.card.mandate?`<div class="muted">task: ${esc(i.card.mandate.request)}</div>`:""}</td><td class="${i.card&&i.card.risk>=50?"bad":""}"><b>${i.card?esc(i.card.risk):"?"}</b>/100</td><td>${i.card?Object.entries(i.card.provenance||{}).map(([k,v])=>`<div><code>${esc(k)}</code>: ${esc(v)}</div>`).join(""):""}</td><td><button onclick="act('${esc(i.id)}','approve')">Approve</button><button onclick="act('${esc(i.id)}','reject')">Reject</button></td></tr>`).join("")||"<tr><td colspan=8>None</td></tr>";
  const au=await (await fetch("/audit",{headers:h()})).json();
  document.getElementById("chain").innerHTML=au.valid?'<b class="ok">Audit chain intact</b>':'<b class="bad">AUDIT CHAIN BROKEN</b>';
  document.getElementById("au").innerHTML=(au.entries||[]).map(e=>`<tr><td>${e.id}</td><td>${esc(e.entry.agent)}</td><td>${esc(e.entry.tool)}</td><td>${esc(e.entry.decision)}</td><td class="${e.entry.outcome==="executed"||e.entry.outcome==="pending"?"ok":"bad"}">${esc(e.entry.outcome)}</td><td>${esc(e.entry.reason)}</td></tr>`).join("");

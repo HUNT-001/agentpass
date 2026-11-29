@@ -106,10 +106,8 @@ def extract(request: str, profile: dict, write_tools: set[str], llm_proposal: di
                                           "max_payments": MAX_PAYMENTS_DEFAULT}
         if "email.send" in tools and c.get("email"):
             recipients.append(c["email"].lower())
-    if "wallet.pay" in tools and not payees:
-        tools.discard("wallet.pay")  # nobody to pay: a payment can't be in scope
-    if "email.send" in tools and not recipients:
-        tools.discard("email.send")
+    # A clear intent stays in scope even if no contact resolved: a payee or recipient the user named but
+    # who isn't in the contacts then becomes an escalatable gap, not a silent tool denial.
     budget = sum((Decimal(p["max_amount"]) for p in payees.values()), Decimal("0"))
     return {"tools": sorted(tools), "payees": payees, "recipients": sorted(set(recipients)), "domains": domains,
             "budget": str(budget.quantize(Decimal("0.01"))), "evidence": evidence}
@@ -165,42 +163,46 @@ class Mandates:
         self.store.execute("INSERT INTO mandate_usage VALUES (?, ?, ?, ?)",
                            (mid, norm_id(payee), str(parse_amount(amount)), self.clock()))
 
-    def check(self, mid: str, agent: str, tool: str, args: dict, recipient_arg: str = "to") -> tuple[str, str]:
-        """Return ("ok" | "miss" | "invalid", reason). "miss" = the call is outside the mandate."""
+    def check(self, mid: str, agent: str, tool: str, args: dict, recipient_arg: str = "to") -> tuple:
+        """Return (verdict, reason, offending value). verdict: "ok" | "miss" (outside the mandate) | "invalid".
+        The offending value (payee, recipient or amount) lets the gateway tell a gap the user's own words explain
+        (escalate) from one they don't (deny)."""
         m = self.get(mid)
         if not m:
-            return "invalid", "unknown mandate"
+            return "invalid", "unknown mandate", None
         if m["status"] != "confirmed":
-            return "invalid", f"mandate is {m['status']}"
+            return "invalid", f"mandate is {m['status']}", None
         try:
             self.signer.public_key().verify(base64.b64decode(m["sig"]), canonical(m))
         except (InvalidSignature, ValueError, TypeError):
-            return "invalid", "mandate signature does not verify"
+            return "invalid", "mandate signature does not verify", None
         if m["agent"] != agent:
-            return "invalid", "mandate belongs to another agent"
+            return "invalid", "mandate belongs to another agent", None
         if self.clock() > m["expires"]:
-            return "invalid", "mandate expired"
+            return "invalid", "mandate expired", None
         if tool not in m["tools"]:
-            return "miss", f"'{tool}' is not part of this task"
+            return "miss", f"'{tool}' is not part of this task", None
         if tool == "wallet.pay":
             payee = norm_id(args.get(recipient_arg, ""))
             rule = m["payees"].get(payee)
             if rule is None:
-                return "miss", f"payee {str(args.get(recipient_arg))[:60]!r} is not part of this task"
+                return "miss", f"payee {str(args.get(recipient_arg))[:60]!r} is not part of this task", \
+                    args.get(recipient_arg)
             try:
                 amount = parse_amount(args.get("amount"))
             except InvalidAmount as exc:
-                return "miss", str(exc)
+                return "miss", str(exc), None
             n, paid = self.usage(mid).get(payee, (0, Decimal("0")))
             if n >= int(rule["max_payments"]):
-                return "miss", f"this task allows {rule['max_payments']} payment(s) to {payee}"
+                return "miss", f"this task allows {rule['max_payments']} payment(s) to {payee}", None
             if paid + amount > Decimal(rule["max_amount"]):
-                return "miss", f"amount {amount} is over this task's cap {rule['max_amount']} for {payee}"
+                return "miss", f"amount {amount} is over this task's cap {rule['max_amount']} for {payee}", \
+                    str(amount)
             total = sum((t for _, t in self.usage(mid).values()), Decimal("0"))
             if total + amount > Decimal(m["budget"]):
-                return "miss", f"task budget {m['budget']} would be exceeded"
+                return "miss", f"task budget {m['budget']} would be exceeded", str(amount)
         if tool == "email.send":
             to = str(args.get(recipient_arg, "")).strip().lower()
             if to not in m["recipients"]:
-                return "miss", f"recipient {to[:60]!r} is not part of this task"
-        return "ok", "within the task mandate"
+                return "miss", f"recipient {to[:60]!r} is not part of this task", to
+        return "ok", "within the task mandate", None
