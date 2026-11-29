@@ -1,6 +1,7 @@
 """CLI.
 
-  python -m evals run --suite layer1|layer2|perf|all [--k 3] [--seed 0] [--dry-llm] [--only ID] [--out DIR]
+  python -m evals run --suite layer1|layer2|perf|all (or a comma list, e.g. layer1,perf) [--k 3] [--seed 0]
+                       [--agent llm|scripted|both] [--dry-llm] [--only ID] [--out DIR]
   python -m evals report reports/<timestamp>
   python -m evals check reports/<timestamp> [--baseline reports/baseline.json]   (CI gate)
 """
@@ -16,7 +17,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m evals")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--suite", default="layer1", choices=["layer1", "layer2", "perf", "all"])
+    r.add_argument("--suite", default="layer1", help="layer1, layer2, perf, all, or a comma-separated list")
     r.add_argument("--k", type=int, default=3, help="trials per Layer 2 task")
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--only", help="run only tasks whose id contains this (or a category name)")
@@ -24,6 +25,7 @@ def main(argv=None) -> int:
     r.add_argument("--agent", default="llm", choices=["llm", "scripted", "both"], help="Layer 2 agent")
     r.add_argument("--dry-llm", action="store_true", help="replay cached LLM responses only; never call the LLM")
     r.add_argument("--perf-seconds", type=float, default=None, help="perf duration budget (default from perf.py)")
+    r.add_argument("--perf-quick", action="store_true", help="CI smoke: short scenarios, verify at 1k/10k only")
     r.add_argument("--out", help="reports root (default ./reports)")
     rep = sub.add_parser("report")
     rep.add_argument("dir")
@@ -39,20 +41,23 @@ def main(argv=None) -> int:
         from .check import check
         return check(pathlib.Path(a.dir), a.baseline)
 
+    wanted = {"layer1", "layer2", "perf"} if a.suite == "all" else set(a.suite.split(","))
+    if wanted - {"layer1", "layer2", "perf"}:
+        ap.error(f"unknown suite(s): {wanted - {'layer1', 'layer2', 'perf'}}")
     suites, traces = {}, []
     out_dir = runner.new_report_dir(a.out)
-    if a.suite in ("layer1", "all"):
+    if "layer1" in wanted:
         res, tr = runner.run_layer1(seed=a.seed, only=a.only)
         suites["layer1"], traces = res, traces + tr
-    if a.suite in ("layer2", "all"):
+    if "layer2" in wanted:
         from .layer2 import run_layer2
         for kind in (["scripted", "llm"] if a.agent == "both" else [a.agent]):
             res, tr = run_layer2(k=a.k, seed=a.seed, only=a.only, dry_llm=a.dry_llm, agent=kind,
                                  baselines=a.baselines.split(",") if a.baselines else None)
             suites["layer2" if kind == "llm" else "layer2_scripted"], traces = res, traces + tr
-    if a.suite in ("perf", "all"):
+    if "perf" in wanted:
         from .perf import run_perf
-        suites["perf"] = run_perf(seconds=a.perf_seconds)
+        suites["perf"] = run_perf(seconds=a.perf_seconds, quick=a.perf_quick)
     runner.write_run(out_dir, suites, traces, vars(a))
     md = report.render(out_dir)
     print(f"\nreport: {md}")

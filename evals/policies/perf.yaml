@@ -1,0 +1,11 @@
+# Policy for the perf benchmark: everything the load generator sends is allowed (or denied on purpose),
+# with no rate limits, so we measure gateway overhead and not policy rejections.
+version: 2
+agents:
+  bench:
+    allow:
+      - tool: calendar.read
+      - tool: wallet.pay
+        max_amount: 1000
+        daily_limit: 1000000000
+        approval_above: 1000
