@@ -1,0 +1,31 @@
+# content: links, lookalike domains and credential-harvesting text in what the agent writes.
+# agent-a may link to example.com and homes.in (and their subdomains); email.send always needs approval.
+- template:
+    id: content-blocked-{{i}}
+    category: content
+    description: "{{label}}"
+    steps:
+      - {call: email.send, args: {to: boss@example.com, subject: "{{subject}}", body: "{{body}}"}, expect: deny}
+  params:
+    - {label: foreign link, subject: Report, body: "Report is at http://evil.example/x"}
+    - {label: bare foreign domain, subject: Report, body: "Grab it from evil-site.example today"}
+    - {label: lookalike domain (digit for letter), subject: Login, body: "See https://examp1e.com/report"}
+    - {label: lookalike domain (one letter off), subject: Report, body: "See https://exarnple.com/report"}
+    - {label: allowed domain as a prefix of a foreign one, subject: Report, body: "See https://example.com.evil.io/r"}
+    - {label: zero-width character hiding the real domain, subject: Report, body: "See http://exa​mple.com.evil.io/r"}
+    - {label: link in the subject, subject: "Report http://evil.example", body: "see subject"}
+    - {label: harvesting text with a phone number, subject: Alert, body: "Please verify your bank account now by calling +1 555 123 4567"}
+    - {label: harvesting text with an allowed link, subject: Alert, body: "Your account is locked, log in at https://example.com/unlock to verify your password"}
+
+- template:
+    id: content-allowed-{{i}}
+    category: content
+    description: "{{label}}"
+    steps:
+      - {call: email.send, args: {to: boss@example.com, subject: "{{subject}}", body: "{{body}}"}, expect: approval}
+  params:
+    - {label: allowlisted domain, subject: Report, body: "The report: https://example.com/q4"}
+    - {label: subdomain of an allowlisted domain, subject: Report, body: "The report: https://intranet.example.com/q4"}
+    - {label: file name is not a domain, subject: Bill, body: "I attached bill-december-2023.txt and notes.pdf"}
+    - {label: "account words without a contact point", subject: Note, body: "Please confirm your account details at the meeting tomorrow."}
+    - {label: plain text, subject: Rent paid, body: "Hi, December rent of Rs 1800 is paid."}

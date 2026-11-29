@@ -3,6 +3,7 @@
 version: 2
 agents:
   agent-a:
+    allow_domains: [example.com, homes.in]   # links the agent may put in what it writes
     allow:
       - tool: calendar.read
         rate_limit_per_minute: 60

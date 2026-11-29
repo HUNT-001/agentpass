@@ -20,6 +20,7 @@ from .approvals import AlreadyResolved, ApprovalQueue
 from .audit import AuditLog, compact
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
 from .mandate import MandateError, Mandates, extract
+from . import content as contentlib
 from . import taint as taintlib
 from .policy import Decision, PolicyEngine
 from .ratelimit import RateLimiter
@@ -151,6 +152,26 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         effect = "approval" if agent_rules.get("taint_action") == "approval" else "deny"
         return Decision(effect, f"provenance: {reason}")
 
+    def content_gate(claims: dict, tool: str, args: dict) -> Decision | None:
+        """Links, lookalike domains and credential-harvesting text in what the agent writes."""
+        agent = claims["agent"]
+        rule = engine.rule_for(agent, tool) or {}
+        fields = rule.get("content_args", contentlib.CONTENT_ARGS.get(tool))
+        if rule.get("read_only") or not fields:
+            return None
+        agent_rules = engine.rules.get("agents", {}).get(agent) or {}
+        m = mandates.get(claims["mandate"]) if claims.get("mandate") else None
+        principal = (m or {}).get("principal") or claims.get("on_behalf_of")
+        contacts = profiles.get(principal, profiles.get("default", {})).get("contacts", [])
+        known = [c["email"].split("@", 1)[1] for c in contacts if c.get("email")]
+        verdict, reason = contentlib.check(tool, args, (m or {}).get("request", ""), m,
+                                           agent_rules.get("allow_domains", []),
+                                           known + agent_rules.get("allow_domains", []), fields)
+        if verdict == "ok":
+            return None
+        effect = "approval" if agent_rules.get("content_action") == "approval" else "deny"
+        return Decision(effect, f"content: {reason}")
+
     def require_agent(authorization: str | None = Header(None)) -> dict:
         try:
             return authenticate(authorization)
@@ -263,6 +284,10 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 td = taint_gate(claims, req.tool, req.args)
                 if td is not None and (td.effect == "deny" or d.effect == "allow"):
                     d = td
+            if d.effect != "deny":  # ... and what it writes must not carry foreign links or phishing
+                cd = content_gate(claims, req.tool, req.args)
+                if cd is not None and (cd.effect == "deny" or d.effect == "allow"):
+                    d = cd
             if d.effect == "deny":
                 record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag)
                 raise HTTPException(403, d.reason)
@@ -319,6 +344,11 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 td = taint_gate({"agent": a, "mandate": item["mandate"]}, t, args)
                 if d.effect != "deny" and td is not None and td.effect == "deny":
                     d = td
+            if d.effect != "deny":
+                cd = content_gate({"agent": a, "on_behalf_of": p, **({"mandate": item["mandate"]}
+                                                                    if item.get("mandate") else {})}, t, args)
+                if cd is not None and cd.effect == "deny":
+                    d = cd
             if d.effect == "deny":
                 approvals.transition(aid, "executing", "blocked")
                 record(a, p, t, args, d.effect, d.reason, "blocked", approval_id=aid)
