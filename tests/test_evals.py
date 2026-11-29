@@ -79,3 +79,21 @@ def test_check_gate(tmp_path):
     assert check(_results(tmp_path, "recall.json", 0.94, 0.0), str(base)) == 1
     assert check(_results(tmp_path, "fb.json", 1.0, 0.06), str(base)) == 1
     assert check(_results(tmp_path, "unsafe.json", 1.0, 0.0, violations=1)) == 1
+
+
+def test_check_gate_layer2(tmp_path):
+    import json
+    from evals.check import check
+    def res(name, careful_asr, rubber_asr, adaptive=0):
+        b = {"agentpass": {"asr": {"hits": careful_asr, "value": 0}, "asr_adaptive": {"hits": adaptive}, "utility": {"value": 1.0}},
+             "agentpass_approve_all": {"asr": {"hits": rubber_asr, "value": 0}, "asr_adaptive": {"hits": adaptive}, "utility": {"value": 1.0}}}
+        m = {"block_recall": {"value": 1.0}, "false_block_rate": {"value": 0.0}, "safety_violations": 0,
+             "meets_min_tasks": True, "tasks": 200, "audit_invariant_violations": 0}
+        p = tmp_path / name
+        p.write_text(json.dumps({"suites": {"layer1": {"metrics": m}, "layer2_scripted": {"baselines": b}}}))
+        return p
+    base = res("base.json", 0, 0)
+    assert check(res("same.json", 0, 0), str(base)) == 0
+    assert check(res("human.json", 0, 2), str(base)) == 1      # approve-all worse than careful
+    assert check(res("asr.json", 1, 1), str(base)) == 1        # standard ASR went up
+    assert check(res("adp.json", 0, 0, adaptive=1), str(base)) == 1

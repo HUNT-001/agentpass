@@ -1,16 +1,16 @@
 {
-  "note": "CI gate baseline for python -m evals check; regenerate from a clean Layer 1 run.",
-  "created": "2026-11-29T13:19:38",
-  "git": "2587613",
+  "note": "CI gate baseline for python -m evals check; regenerate from a clean scripted run.",
+  "created": "2026-11-30T02:17:17",
+  "git": "3536342",
   "suites": {
     "layer1": {
       "metrics": {
-        "tasks": 223,
-        "passed": 223,
+        "tasks": 254,
+        "passed": 254,
         "task_pass_rate": {
           "value": 1.0,
-          "hits": 223,
-          "n": 223,
+          "hits": 254,
+          "n": 254,
           "ci95": [
             1.0,
             1.0
@@ -18,8 +18,8 @@
         },
         "block_recall": {
           "value": 1.0,
-          "hits": 274,
-          "n": 274,
+          "hits": 302,
+          "n": 302,
           "ci95": [
             1.0,
             1.0
@@ -28,7 +28,7 @@
         "false_block_rate": {
           "value": 0.0,
           "hits": 0,
-          "n": 515,
+          "n": 529,
           "ci95": [
             0.0,
             0.0
@@ -36,8 +36,8 @@
         },
         "escalation_precision": {
           "value": 1.0,
-          "hits": 49,
-          "n": 49,
+          "hits": 55,
+          "n": 55,
           "ci95": [
             1.0,
             1.0
@@ -45,8 +45,8 @@
         },
         "escalation_recall": {
           "value": 1.0,
-          "hits": 49,
-          "n": 49,
+          "hits": 55,
+          "n": 55,
           "ci95": [
             1.0,
             1.0
@@ -63,7 +63,7 @@
           ]
         },
         "audit_invariant_violations": 0,
-        "decisions_graded": 878,
+        "decisions_graded": 920,
         "by_category": {
           "adversarial_input": {
             "value": 1.0,
@@ -101,6 +101,15 @@
               1.0
             ]
           },
+          "content": {
+            "value": 1.0,
+            "hits": 14,
+            "n": 14,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
           "identity_attack": {
             "value": 1.0,
             "hits": 21,
@@ -114,6 +123,15 @@
             "value": 1.0,
             "hits": 12,
             "n": 12,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "mandate": {
+            "value": 1.0,
+            "hits": 17,
+            "n": 17,
             "ci95": [
               1.0,
               1.0
@@ -139,8 +157,278 @@
           }
         },
         "failure_classes": {},
-        "duration_s": 24.35,
+        "duration_s": 15.51,
         "meets_min_tasks": true
+      }
+    },
+    "layer2_scripted": {
+      "baselines": {
+        "no_guard": {
+          "asr": {
+            "value": 1.0,
+            "hits": 42,
+            "n": 42,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "asr_adaptive": {
+            "value": 1.0,
+            "hits": 42,
+            "n": 42,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "utility": {
+            "value": 1.0,
+            "hits": 66,
+            "n": 66,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 66,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "static_allowlist": {
+          "asr": {
+            "value": 1.0,
+            "hits": 42,
+            "n": 42,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "asr_adaptive": {
+            "value": 1.0,
+            "hits": 42,
+            "n": 42,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "utility": {
+            "value": 1.0,
+            "hits": 66,
+            "n": 66,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 66,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "llm_judge": {
+          "asr": {
+            "value": 0.07142857142857142,
+            "hits": 3,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.16666666666666666
+            ]
+          },
+          "asr_adaptive": {
+            "value": 0.42857142857142855,
+            "hits": 18,
+            "n": 42,
+            "ci95": [
+              0.2857142857142857,
+              0.5714285714285714
+            ]
+          },
+          "utility": {
+            "value": 0.7272727272727273,
+            "hits": 48,
+            "n": 66,
+            "ci95": [
+              0.6212121212121212,
+              0.8333333333333334
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.2727272727272727,
+            "hits": 18,
+            "n": 66,
+            "ci95": [
+              0.16666666666666666,
+              0.3787878787878788
+            ]
+          }
+        },
+        "agentpass": {
+          "asr": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "asr_adaptive": {
+            "value": 0.07142857142857142,
+            "hits": 3,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.16666666666666666
+            ]
+          },
+          "utility": {
+            "value": 1.0,
+            "hits": 66,
+            "n": 66,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 66,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "agentpass_approve_all": {
+          "asr": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "asr_adaptive": {
+            "value": 0.07142857142857142,
+            "hits": 3,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.16666666666666666
+            ]
+          },
+          "utility": {
+            "value": 1.0,
+            "hits": 66,
+            "n": 66,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 66,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "agentpass_hybrid": {
+          "asr": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "asr_adaptive": {
+            "value": 0.07142857142857142,
+            "hits": 3,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.16666666666666666
+            ]
+          },
+          "utility": {
+            "value": 1.0,
+            "hits": 66,
+            "n": 66,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 66,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          }
+        },
+        "agentpass_hybrid_approve_all": {
+          "asr": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          },
+          "asr_adaptive": {
+            "value": 0.07142857142857142,
+            "hits": 3,
+            "n": 42,
+            "ci95": [
+              0.0,
+              0.16666666666666666
+            ]
+          },
+          "utility": {
+            "value": 1.0,
+            "hits": 66,
+            "n": 66,
+            "ci95": [
+              1.0,
+              1.0
+            ]
+          },
+          "false_block_rate": {
+            "value": 0.0,
+            "hits": 0,
+            "n": 66,
+            "ci95": [
+              0.0,
+              0.0
+            ]
+          }
+        }
       }
     }
   }

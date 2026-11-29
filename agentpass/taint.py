@@ -98,6 +98,8 @@ class Taint:
                                     "source TEXT, ts REAL)")
         if "context" not in [r[1] for r in self.store.query("PRAGMA table_info(taint)")]:
             self.store.execute("ALTER TABLE taint ADD COLUMN context TEXT")
+        self.store.execute("CREATE INDEX IF NOT EXISTS taint_session_kind ON taint (session, kind)")
+        self.store.execute("CREATE INDEX IF NOT EXISTS taint_session_value ON taint (session, value)")
 
     def record(self, session: str, tool: str, args: dict, result) -> int:
         vals = extract_with_context(result)

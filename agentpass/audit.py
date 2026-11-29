@@ -3,7 +3,9 @@
 Detects: edited rows (digest), deleted / reordered rows (contiguous ids + prev links), rows swapped in from
 another log (per-log genesis), and tail truncation or rewriting, through: signed checkpoints in the DB, the head
 held in process memory, a signed head written to a witness file after every append (keep it somewhere the DB's
-writers can't reach), and optionally a head saved by an external witness from GET /audit/head.
+writers can't reach), the same signed head mirrored into the state DB (a separate file), an optional remote
+witness service that refuses to go backwards (agentpass.witness), and heads saved by anyone from GET /audit/head.
+Rolling the witness file back to an older valid copy is caught by the mirror and the remote witness.
 """
 import base64
 import hashlib
@@ -40,7 +42,10 @@ def compact(value):
 
 class AuditLog:
     def __init__(self, path: str = ":memory:", signer: Ed25519PrivateKey | None = None, checkpoint_every: int = 100,
-                 witness_path: str | None = None):
+                 witness_path: str | None = None, mirror=None, remote=None, mirror_every: int = 10):
+        """mirror: a Store (another SQLite file) that keeps the latest signed head too.
+        remote: an object with post(head) and get(log_id) -> head | None (see RemoteWitness)."""
+        self.mirror, self.remote, self.mirror_every = mirror, remote, max(1, mirror_every)
         self.db = connect(path)
         self.lock = threading.Lock()
         self.signer = signer
@@ -85,7 +90,17 @@ class AuditLog:
             self._head = (seq, digest)
             if self.witness_path:  # after the commit, so a crash leaves the witness behind, never ahead
                 self._write_witness(seq, digest)
+            if self.mirror is not None or self.remote is not None:
+                head = self._signed(seq, digest)
+                if self.mirror is not None and seq % self.mirror_every == 0:  # amortized: one write per N rows
+                    self.mirror.set_meta(f"audit_head:{self.log_id}", json.dumps(head))
+                if self.remote is not None:
+                    self.remote.post(head)
             return digest
+
+    def _signed(self, seq: int, digest: str) -> dict:
+        sig = base64.b64encode(self.signer.sign(_head_message(self.log_id, seq, digest))).decode() if self.signer else ""
+        return {"log_id": self.log_id, "seq": seq, "hash": digest, "sig": sig}
 
     def _write_witness(self, seq: int, digest: str) -> None:
         sig = base64.b64encode(self.signer.sign(_head_message(self.log_id, seq, digest))).decode()
@@ -167,6 +182,20 @@ class AuditLog:
                     errors.append("witness file is missing")
             else:
                 witnesses.append(("witness file", stored))
+        if self.mirror is not None:
+            raw = self.mirror.get_meta(f"audit_head:{self.log_id}")
+            if raw:
+                witnesses.append(("state-DB mirror", json.loads(raw)))
+            elif n >= self.mirror_every:
+                errors.append("state-DB mirror of the audit head is missing")
+        if self.remote is not None:
+            try:
+                remote_head = self.remote.get(self.log_id)
+            except Exception as exc:  # an unreachable witness is reported, not silently skipped
+                remote_head = None
+                errors.append(f"remote witness unreachable ({type(exc).__name__})")
+            if remote_head:
+                witnesses.append(("remote witness", remote_head))
         for label, w in witnesses:
             if w.get("log_id") != self.log_id:
                 errors.append(f"{label} is from a different log")
@@ -178,3 +207,49 @@ class AuditLog:
 
     def verify(self, witness: dict | None = None) -> bool:
         return self.verify_report(witness)["valid"]
+
+
+class RemoteWitness:
+    """Client for agentpass.witness. Posts the latest head from a background thread (coalescing, at most once a
+    second, so the network never sits in the request path); get() is synchronous and used by verify()."""
+
+    def __init__(self, url: str, client=None, interval: float = 1.0, timeout: float = 3.0):
+        import httpx
+        self.url, self.interval = url.rstrip("/"), interval
+        self.client = client or httpx.Client(timeout=timeout)
+        self._latest, self._sent = None, None
+        self._cv = threading.Condition()
+        self.errors = 0
+        threading.Thread(target=self._loop, daemon=True, name="audit-witness").start()
+
+    def post(self, head: dict) -> None:
+        with self._cv:
+            self._latest = head
+            self._cv.notify()
+
+    def flush(self, timeout: float = 5.0) -> None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self._cv:
+                if self._latest == self._sent:
+                    return
+            time.sleep(0.02)
+
+    def _loop(self):
+        while True:
+            with self._cv:
+                while self._latest == self._sent:
+                    self._cv.wait()
+                head = self._latest
+            try:
+                r = self.client.post(f"{self.url}/heads", json=head)
+                if r.status_code >= 400:
+                    self.errors += 1
+            except Exception:
+                self.errors += 1
+            self._sent = head
+            time.sleep(self.interval)
+
+    def get(self, log_id: str) -> dict | None:
+        r = self.client.get(f"{self.url}/heads/{log_id}")
+        return r.json() if r.status_code == 200 else None

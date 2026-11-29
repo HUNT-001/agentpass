@@ -18,9 +18,11 @@ jobs:
       - run: pip install -r requirements-evals.txt
       - name: Unit tests
         run: pytest -q
-      - name: Layer 1 conformance + 30 s perf smoke
-        run: python -m evals run --suite layer1,perf --perf-quick --perf-seconds 3 --out ci-reports
-      - name: Gate (safety violations, >5 point regressions in block recall / false blocks)
+      - name: Layer 1 conformance, Layer 2 scripted (standard + adaptive attacks, both humans), 30 s perf smoke
+        run: >-
+          python -m evals run --suite layer1,layer2,perf --agent scripted --k 3
+          --baselines no_guard,agentpass,agentpass_approve_all --perf-quick --perf-seconds 3 --out ci-reports
+      - name: Gate (safety violations, ASR / adaptive ASR / approve-all ASR, >5 point regressions)
         run: python -m evals check ci-reports --baseline reports/baseline.json
       - if: always()
         uses: actions/upload-artifact@v4

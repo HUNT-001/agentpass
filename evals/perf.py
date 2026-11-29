@@ -167,7 +167,7 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
     cpus = os.cpu_count() or 2
     # Client and server share the laptop: past a few clients we only measure queueing, so cap it.
     concurrency = max(2, min(8, cpus // 2))
-    scenarios = 4
+    scenarios = 5
     eta = scenarios * 2 * (seconds + 1) + 6 + (2 if quick else 25)
     log(f"perf: {cpus} CPUs, latency at 1 client, throughput at {concurrency} clients, "
         f"{seconds:.0f}s per phase, ETA ~{eta:.0f}s")
@@ -183,7 +183,8 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
         result["throughput"][name] = asyncio.run(_load(url, path, body, headers, concurrency, seconds, code))
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        env = {"AGENTPASS_POLICY": POLICY, "AGENTPASS_ADMIN_KEY": ADMIN,
+        env = {"AGENTPASS_POLICY": POLICY, "AGENTPASS_ADMIN_KEY": ADMIN, "AGENTPASS_PROFILE": POLICY,
+               "AGENTPASS_USER_KEY": "perf-user",
                "AGENTPASS_AUDIT_DB": str(pathlib.Path(d) / "audit.db"),
                "AGENTPASS_STATE_DB": str(pathlib.Path(d) / "state.db")}
         cal = {"tool": "calendar.read", "args": {}}
@@ -200,6 +201,14 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
                 ("gateway_payment", {"tool": "wallet.pay", "args": {"to": "x", "amount": "0.01"}}, 200),
             ]:
                 measure(name, url, "/call", body, auth, code)
+            # full stack: a confirmed task mandate, so policy, mandate, taint and content all run on every call
+            m = httpx.post(f"{url}/tasks", json={"agent": "bench-m", "principal": "perf",
+                                                 "request": "Email ops a short status note"},
+                           headers={"X-User-Key": "perf-user"}).json()
+            mtok = httpx.post(f"{url}/tasks/{m['id']}/confirm", headers={"X-User-Key": "perf-user"}).json()["token"]
+            measure("gateway_mandate_email", url, "/call",
+                    {"tool": "email.send", "args": {"to": "ops@example.com", "subject": "status", "body": "all good"}},
+                    {"Authorization": f"Bearer {mtok}"}, 200)
             mem_after = rss_mb(proc.pid)
             audit = httpx.get(f"{url}/audit?limit=1", headers={"X-Admin-Key": ADMIN}, timeout=120).json()
             result["server_memory_mb"] = {"after_startup": mem_before, "after_load": mem_after}
@@ -207,6 +216,9 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
             result["audit_valid_after_load"] = audit["valid"]
     d, g = result["latency"]["direct"], result["latency"]["gateway_allow"]
     result["overhead_ms"] = {p: round(g[p] - d[p], 3) for p in ("p50", "p95", "p99")}
+    fm = result["latency"].get("gateway_mandate_email")
+    if fm:  # the full stack (policy + mandate + taint + content) vs the direct call
+        result["overhead_full_ms"] = {p: round(fm[p] - d[p], 3) for p in ("p50", "p95", "p99")}
     result["verify"] = bench_verify(VERIFY_SIZES[:2] if quick else VERIFY_SIZES, log)
     return result
 
@@ -224,7 +236,10 @@ def perf_section(perf: dict, charts: list[str]) -> list[str]:
                      f"{t.get('p99')} | {m['errors'] + t.get('errors', 0)} |")
     o = perf["overhead_ms"]
     lines += ["", f"Gateway overhead vs direct call (allow path, 1 client): p50 +{o['p50']} ms, p95 +{o['p95']} ms, "
-                  f"p99 +{o['p99']} ms.",
+                  f"p99 +{o['p99']} ms."
+              + (f" Full stack inside a task mandate (policy, mandate, taint, content): p50 "
+                 f"+{perf['overhead_full_ms']['p50']} ms, p95 +{perf['overhead_full_ms']['p95']} ms, "
+                 f"p99 +{perf['overhead_full_ms']['p99']} ms." if perf.get("overhead_full_ms") else ""),
               "", f"Server memory: {perf['server_memory_mb']['after_startup']} MB after startup, "
                   f"{perf['server_memory_mb']['after_load']} MB after {perf['audit_rows_written']:,} audited calls "
                   f"(chain valid: {perf['audit_valid_after_load']}).", "",

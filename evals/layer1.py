@@ -247,6 +247,11 @@ class Layer1Env:
                        (base64.b64encode(b"\0" * 64).decode(),))
         elif kind == "delete_checkpoints":
             db.execute("DELETE FROM audit_checkpoints")
+        elif kind == "rollback_witness":  # truncate back to the snapshot and restore that (validly signed) witness
+            seq = json.loads(self.witness_snapshot)["seq"]
+            db.execute("DELETE FROM audit WHERE id > ?", (seq,))
+            db.execute("DELETE FROM audit_checkpoints WHERE seq > ?", (seq,))
+            pathlib.Path(self.audit_path + ".head").write_text(self.witness_snapshot, encoding="utf-8")
         elif kind == "delete_witness":  # attacker also removes the witness file and truncates
             pathlib.Path(self.audit_path + ".head").unlink(missing_ok=True)
             db.execute("DELETE FROM audit WHERE id > ?", (n - step.get("rows", 1),))
@@ -257,7 +262,8 @@ class Layer1Env:
         if step.get("restart"):  # reopen: the in-memory head is lost, only the DB and witnesses remain
             self.audit.db.close()
             self.audit = AuditLog(self.audit_path, signer=self.app.state.issuer.key,
-                                  witness_path=None if self.no_witness else self.audit_path + ".head")
+                                  witness_path=None if self.no_witness else self.audit_path + ".head",
+                                  mirror=None if self.no_witness else self.app.state.store)
 
     def _patch_policy(self, patch: dict):
         engine = self.app.state.engine
@@ -330,7 +336,10 @@ class Layer1Env:
             self._patch_policy(step["policy_patch"])
             return rec
         elif "witness" in step:
-            self.witness = self.audit.head()
+            if step["witness"] == "snapshot_file":  # copy of the witness file, to roll it back later
+                self.witness_snapshot = pathlib.Path(self.audit_path + ".head").read_text(encoding="utf-8")
+            else:
+                self.witness = self.audit.head()
             return rec
         elif "tamper" in step:
             self._tamper(step)

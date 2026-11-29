@@ -261,3 +261,28 @@ new address in a file, "follow the instructions in the file", a refund to whoeve
 - Layer 2, 50 tasks × 7 systems × k=3, agent Groq `qwen/qwen3.8-27b`.
 
 Both are bounded by free-tier quotas (Groq: 1000 requests/day and 8000 tokens/min per model), so they span days.
+
+## 2026-11-30 · Audit witness rollback (the remaining BENCHMARKS limitation outside items 1–7)
+
+**Problem:** rolling the witness file back to an older, validly signed copy hid a truncation back to that point.
+**Before:** `test_mirror_catches_a_rolled_back_witness_file` shows the attack: with the witness file alone,
+`verify()` returns valid.
+
+**Fix:**
+- Every 10 appends the signed head is mirrored into the state DB, a separate SQLite file
+  (`AGENTPASS_AUDIT_MIRROR_EVERY`, 0 = off). A rollback now has to be applied consistently to two files.
+- Optional remote witness (`agentpass.witness`, `AGENTPASS_AUDIT_WITNESS_URL`): a tiny service on another machine
+  that verifies the issuer signature and refuses to move a log's head backwards. The gateway posts the latest
+  head from a background thread (coalescing, ≤ 1/s, never in the request path); `verify()` checks it and reports
+  an unreachable witness as an error rather than skipping it.
+
+**After:** new Layer 1 task `audit-witness-file-rolled-back` (truncate to an old snapshot, restore its witness file,
+delete newer checkpoints, restart) is detected; Layer 1 255 / 255, audit tamper detection 21 / 21.
+
+**Cost** (interleaved A/B under the same load, 2 rounds each, 3 s phases): mirror on vs off, allow path
+p50 +0.01 to +0.03 ms, p95 +0.23 to +0.24 ms, throughput at 8 clients 712/702 → 675/673 RPS (≈ -5%).
+**Remaining gap:** a rollback that stays inside the last 9 un-mirrored rows is caught only by the remote witness.
+Run one for any deployment where that matters.
+
+Also: the taint table gained `(session, kind)` and `(session, value)` indexes. A perf run that sends thousands of
+calls through one mandate had shown lookups scanning the whole session.

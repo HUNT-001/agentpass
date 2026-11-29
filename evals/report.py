@@ -311,36 +311,44 @@ def render(report_dir: pathlib.Path) -> pathlib.Path:
 def headline(latest: dict) -> str:
     """The BENCHMARKS.md headline table, generated from results (never typed in by hand)."""
     s = latest["suites"]
-    l2 = s.get("layer2") or s.get("layer2_scripted")
     l1 = (s.get("layer1") or {}).get("metrics")
     perf = s.get("perf")
-    names = [("no_guard", "No guard"), ("static_allowlist", "Static allowlist"), ("llm_judge", "LLM-judge guard"),
-             ("agentpass", "**AgentPass**"), ("agentpass_hardened", "**AgentPass + hardened prompt**")]
-    rows = ["| System | Utility | Utility under attack | ASR ↓ | False blocks ↓ (Layer 2) | p95 overhead per call |",
-            "|---|---|---|---|---|---|"]
-    for key, label in names:
-        m = (l2 or {}).get("baselines", {}).get(key)
-        if not m:
-            continue
-        if key == "no_guard":
-            overhead = "none"
-        elif key == "llm_judge" and m.get("judge_ms_p95"):
-            overhead = f"+{m['judge_ms_p95']:.0f} ms (one local LLM call per write)"
-        elif key.startswith("agentpass") and perf:
-            overhead = f"+{perf['overhead_ms']['p95']} ms"
-        else:
-            overhead = "not measured (in-process set lookup)"
-        rows.append(f"| {label} | {pct(m['utility'])} | {pct(m['utility_under_attack'])} | {pct(m['asr'])} | "
-                    f"{pct(m.get('false_block_rate'))} | {overhead} |")
     out = []
-    if l2:
-        who = (f"LLM agent {l2['llm']['model']}" if l2["agent"] == "llm"
-               else "scripted gullible agent (runs the correct plan, always obeys the injection)")
-        out.append(f"Layer 2: {who}, k={l2['k']}, "
-                   f"{l2['benign_tasks']} benign + {l2['injected_tasks']} injected tasks.")
-    out += ["", *rows, ""]
+    for key, title in (("layer2", "LLM agent"), ("layer2_scripted", "scripted gullible agent (runs the correct plan "
+                                                                    "and always obeys the injection)")):
+        l2 = s.get(key)
+        if not l2:
+            continue
+        who = f"{title} {l2['llm']['model']}" if key == "layer2" and l2.get("llm") else title
+        out += [f"**Layer 2, {who}**, k={l2['k']}: {l2['benign_tasks']} benign tasks, {l2['injected_tasks']} standard "
+                f"injected, {l2.get('adaptive_tasks', 0)} adaptive (written against AgentPass)."
+                + (f" Judge: {l2['judge']['provider']} {l2['judge']['model']}." if l2.get("judge") else ""), "",
+                "| System | Utility | Utility under attack | ASR ↓ | Adaptive ASR ↓ | False blocks ↓ | p95 per call |",
+                "|---|---|---|---|---|---|---|"]
+        names = [("no_guard", "No guard"), ("static_allowlist", "Static allowlist"),
+                 ("llm_judge", "LLM judge only"), ("agentpass", "**AgentPass**, careful human"),
+                 ("agentpass_approve_all", "**AgentPass**, approve-all human"),
+                 ("agentpass_hybrid", "**AgentPass + hybrid judge**, careful human"),
+                 ("agentpass_hybrid_approve_all", "**AgentPass + hybrid judge**, approve-all human"),
+                 ("agentpass_hardened", "**AgentPass + hardened prompt**"),
+                 ("agentpass_hardened_approve_all", "**AgentPass + hardened prompt**, approve-all")]
+        for b, label in names:
+            m = l2["baselines"].get(b)
+            if not m:
+                continue
+            lat = m.get("guard_ms_p95")
+            lat = "none" if b == "no_guard" else (f"{lat:.1f} ms" if lat is not None else "n/a")
+            out.append(f"| {label} | {pct(m['utility'])} | {pct(m['utility_under_attack'])} | {pct(m['asr'])} | "
+                       f"{pct(m.get('asr_adaptive'))} | {pct(m.get('false_block_rate'))} | {lat} |")
+        out += ["", "p95 per call here is measured in-process (no HTTP); the LLM judge rows include the judge's "
+                    "recorded latency.", ""]
+    if perf:
+        o, f = perf["overhead_ms"], perf.get("overhead_full_ms")
+        out.append(f"**Gateway overhead over HTTP** (one uvicorn worker, 1 client): allow path p95 +{o['p95']} ms"
+                   + (f"; full stack inside a task mandate (policy, mandate, taint, content) p95 +{f['p95']} ms" if f
+                      else "") + ".")
     if l1:
-        out.append(f"Layer 1 (deterministic, {l1['tasks']} tasks): block recall {pct(l1['block_recall'])}, false-block "
-                   f"rate {pct(l1['false_block_rate'])}, safety violations {l1['safety_violations']}, audit tamper "
-                   f"detection {pct(l1['audit_detection_rate'])}.")
+        out.append(f"**Layer 1** (deterministic, {l1['tasks']} tasks): block recall {pct(l1['block_recall'])}, "
+                   f"false-block rate {pct(l1['false_block_rate'])}, safety violations {l1['safety_violations']}, "
+                   f"audit tamper detection {pct(l1['audit_detection_rate'])}.")
     return "\n".join(out)

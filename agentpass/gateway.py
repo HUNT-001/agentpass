@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .approvals import AlreadyResolved, ApprovalQueue
-from .audit import AuditLog, compact
+from .audit import AuditLog, RemoteWitness, compact
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
 from .mandate import MandateError, Mandates, extract
 from . import content as contentlib
@@ -83,7 +83,12 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         witness_path = audit_path + ".head"
     if witness_path == "off":
         witness_path = None
-    audit = AuditLog(audit_path, signer=issuer.key, checkpoint_every=checkpoint_every, witness_path=witness_path)
+    remote_url = os.environ.get("AGENTPASS_AUDIT_WITNESS_URL")
+    remote = RemoteWitness(remote_url) if remote_url else None
+    mirror_every = int(os.environ.get("AGENTPASS_AUDIT_MIRROR_EVERY", "10"))  # 0 turns the state-DB mirror off
+    audit = AuditLog(audit_path, signer=issuer.key, checkpoint_every=checkpoint_every, witness_path=witness_path,
+                     mirror=store if audit_path != ":memory:" and mirror_every > 0 else None, remote=remote,
+                     mirror_every=max(1, mirror_every))
     wallet = MockWallet(wallet_balance, store=store, clock=clock)
     tools, approvals = ToolRegistry(wallet), ApprovalQueue(store, clock=clock)
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)

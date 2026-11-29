@@ -57,3 +57,14 @@
     - witness: save
     - {tamper: none, restart: true}
   expect_state: {audit_valid: true}
+
+- id: audit-witness-file-rolled-back
+  category: audit_attack
+  description: attacker keeps a copy of an older, validly signed witness file, later truncates the log back to it,
+    deletes the newer checkpoints, restores the old witness file and restarts; the state-DB mirror still knows
+  steps:
+    - {call: calendar.read, repeat: 8, expect: allow}
+    - witness: snapshot_file
+    - {call: calendar.read, repeat: 4, expect: allow}
+    - {tamper: rollback_witness, restart: true}
+  expect_state: {audit_valid: false}

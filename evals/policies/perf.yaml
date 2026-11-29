@@ -9,3 +9,12 @@ agents:
         max_amount: 1000
         daily_limit: 1000000000
         approval_above: 1000
+  bench-m:                  # the full stack: every call inside a confirmed task mandate (policy, mandate, taint, content)
+    require_mandate: true
+    allow:
+      - tool: email.send
+        allow_recipients: ["*@example.com"]
+profiles:
+  perf:
+    contacts:
+      - {name: Ops, email: ops@example.com}
