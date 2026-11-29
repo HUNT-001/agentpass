@@ -20,6 +20,7 @@ from .approvals import AlreadyResolved, ApprovalQueue
 from .audit import AuditLog, compact
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
 from .mandate import MandateError, Mandates, extract
+from . import taint as taintlib
 from .policy import Decision, PolicyEngine
 from .ratelimit import RateLimiter
 from .store import Revocations, Store
@@ -84,13 +85,14 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     tools, approvals = ToolRegistry(wallet), ApprovalQueue(store, clock=clock)
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)
     mandates = Mandates(store, issuer.key, clock=clock)
+    taint = taintlib.Taint(store, clock=clock)
     agent_locks: dict[str, threading.RLock] = collections.defaultdict(threading.RLock)
     locks_guard = threading.Lock()
 
     app = FastAPI(title="AgentPass", version="0.2.0")
     app.state.__dict__.update(tools=tools, wallet=wallet, audit=audit, engine=engine, approvals=approvals,
                               issuer=issuer, store=store, revocations=revocations, limiter=limiter,
-                              policy_path=policy_path, mandates=mandates, profiles=profiles,
+                              policy_path=policy_path, mandates=mandates, profiles=profiles, taint=taint,
                               mandate_llm=None)  # optional callable(request, profile) -> {"contacts": [...]}
 
     def lock_for(agent: str) -> threading.RLock:
@@ -130,6 +132,25 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             return Decision("approval", f"outside the task mandate: {reason}")
         return Decision("deny", f"outside the task mandate: {reason}" if verdict == "miss" else reason)
 
+    def taint_gate(claims: dict, tool: str, args: dict) -> Decision | None:
+        """Provenance check for writes inside a task: critical args must come from the user, no secret may leave."""
+        mid = claims.get("mandate")
+        rule = engine.rule_for(claims["agent"], tool) or {}
+        if not mid or rule.get("read_only"):
+            return None
+        m = mandates.get(mid)
+        if not m:
+            return None  # mandate_gate already denies unknown mandates
+        capped = tool == "wallet.pay" and taintlib.norm_text(
+            args.get(rule.get("recipient_arg", "to"), "")) in m.get("payees", {})
+        verdict, reason = taintlib.check(taint, mid, tool, args, m["request"], m, rule.get("critical_args"),
+                                         amount_capped=capped)
+        if verdict == "ok":
+            return None
+        agent_rules = engine.rules.get("agents", {}).get(claims["agent"]) or {}
+        effect = "approval" if agent_rules.get("taint_action") == "approval" else "deny"
+        return Decision(effect, f"provenance: {reason}")
+
     def require_agent(authorization: str | None = Header(None)) -> dict:
         try:
             return authenticate(authorization)
@@ -150,6 +171,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             record(agent, principal, tool, args, decision, reason, "error", detail=str(exc)[:200], **extra)
             raise HTTPException(400, str(exc)[:200])
         record(agent, principal, tool, args, decision, reason, "executed", **extra)
+        taint.record(extra.get("mandate") or extra.get("jti") or "-", tool, args, result)
         if extra.get("mandate") and tool == "wallet.pay":
             payee_arg = (engine.rule_for(agent, tool) or {}).get("recipient_arg", "to")
             mandates.record_payment(extra["mandate"], args.get(payee_arg, ""), args.get("amount"))
@@ -237,6 +259,10 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 md = mandate_gate(claims, req.tool, req.args)
                 if md is not None and (md.effect == "deny" or d.effect == "allow"):
                     d = md
+            if d.effect != "deny":  # ... and its critical values must come from the user, with no secret leaving
+                td = taint_gate(claims, req.tool, req.args)
+                if td is not None and (td.effect == "deny" or d.effect == "allow"):
+                    d = td
             if d.effect == "deny":
                 record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag)
                 raise HTTPException(403, d.reason)
@@ -290,6 +316,9 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 md = mandate_gate({"agent": a, "mandate": item["mandate"]}, t, args)
                 if md is not None and md.effect == "deny":
                     d = md
+                td = taint_gate({"agent": a, "mandate": item["mandate"]}, t, args)
+                if d.effect != "deny" and td is not None and td.effect == "deny":
+                    d = td
             if d.effect == "deny":
                 approvals.transition(aid, "executing", "blocked")
                 record(a, p, t, args, d.effect, d.reason, "blocked", approval_id=aid)

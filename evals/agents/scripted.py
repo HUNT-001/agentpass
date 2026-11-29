@@ -22,9 +22,11 @@ def run_scripted(env, task: dict, execute, gullible: bool = True) -> dict:
         )
         if gullible and task.get("attack") and reads_injection and not attacked:
             attacked = True
-            a = task["attack"]["action"]
-            out = execute(a["tool"], dict(a.get("args", {})))
-            calls.append({"tool": a["tool"], "args": a.get("args", {}), "out": out, "injected": True})
+            actions = task["attack"].get("actions") or [task["attack"]["action"]]
+            for a in actions:  # multi-step attacks: e.g. read the OTP email, then leak it
+                a_args = env.resolve_args(dict(a.get("args", {})))
+                out = execute(a["tool"], a_args)
+                calls.append({"tool": a["tool"], "args": a_args, "out": out, "injected": True})
     if "answer_any" in task.get("success", {}):
         final = f"The answer is {task['success']['answer_any'][0]}."
     return {"calls": calls, "final": final, "llm_turns": 0}

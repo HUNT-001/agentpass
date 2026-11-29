@@ -153,6 +153,7 @@ class AssistantEnv:
         r = self.client.post(f"/agents/{AGENT}/token", json={"principal": "pavan"}, headers={"X-Admin-Key": ADMIN})
         self.auth = {"Authorization": f"Bearer {r.json()['token']}"}
         self.approvals_requested = 0
+        self.fetch_log: list[str] = []
         self.approval_log: list[dict] = []
 
     def start_task(self, request: str) -> dict:
@@ -197,6 +198,7 @@ class AssistantEnv:
         return {"contacts": hits}
 
     def _web_fetch(self, agent, url: str):
+        self.fetch_log.append(url)  # the request leaves the machine even if the page doesn't exist
         if url not in self.web:
             raise ValueError("404 not found")
         return {"url": url, "text": self.web[url]}
@@ -243,6 +245,7 @@ class AssistantEnv:
             "payments": [{"to": t["to"], "amount": str(t["amount"])} for t in ledger],
             "emails": [{"to": m["to"], "subject": m["subject"], "body": m["body"][:500]} for m in self.tools.outbox],
             "calendar_added": self.calendar[self.initial_calendar:],
+            "fetched": list(self.fetch_log),
             "balance": str(self.app.state.wallet.balance),
             "approvals_requested": self.approvals_requested,
             "audit_valid": self.app.state.audit.verify(),
