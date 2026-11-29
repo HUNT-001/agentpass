@@ -155,7 +155,8 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: {type(exc).__name__}"
     except CacheMiss as exc:
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: {type(exc).__name__}"
-    except QuotaExhausted:  # daily quota: same as an outage, the rest of the run resumes from the cache tomorrow
+    except QuotaExhausted as exc:  # daily quota: same as an outage, the rest resumes from the cache tomorrow
+        print(f"  {exc}", flush=True)
         run, status = {"calls": [], "final": "", "llm_turns": 0}, "skipped: llm unavailable (QuotaExhausted)"
     except httpx.HTTPError as exc:  # LLM server unreachable after retries: record, don't lose the whole run
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: llm unavailable ({type(exc).__name__})"

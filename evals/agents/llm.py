@@ -144,7 +144,7 @@ class LLM:
                     raise
                 body = resp.text if resp is not None else ""
                 if status == 429 and any(m in body for m in ("per day", "PerDay", "per_day", "RPD", "daily")):
-                    raise QuotaExhausted(f"{self.provider}/{self.model}: daily quota exhausted") from exc
+                    raise QuotaExhausted(f"{self.provider}/{self.model}: daily quota exhausted: {body[:300]}") from exc
                 if i == attempts - 1:
                     raise
                 retry_after = None
