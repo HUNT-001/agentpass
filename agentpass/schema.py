@@ -1,8 +1,10 @@
 """Tiny argument-schema checker. Rejects unknown, missing and wrongly typed args before execution.
 
-Spec per argument: {"type": "str"|"int"|"bool"|"money", "required": bool, "max_len": int,
+Spec per argument: {"type": "str"|"int"|"bool"|"money"|"number"|"list", "required": bool, "nullable": bool,
+"max_len": int,
 "pattern": regex (fullmatch), "ascii": bool (printable ASCII only), "multiline": bool}.
 """
+import math
 import re
 import unicodedata
 
@@ -31,7 +33,16 @@ def validate(schema: dict, args) -> str | None:
                 return f"missing argument '{name}'"
             continue
         value, kind = args[name], spec["type"]
-        if kind == "money":
+        if value is None and spec.get("nullable"):
+            continue
+        if kind == "number":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                return f"'{name}' must be a finite number"
+        elif kind == "list":
+            if not isinstance(value, list) or len(value) > spec.get("max_items", 100) or not all(
+                    isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in value):
+                return f"'{name}' must be a short list of strings or numbers"
+        elif kind == "money":
             if isinstance(value, bool) or not isinstance(value, (int, float, str)):
                 return f"'{name}' must be a number"
         elif kind == "int":

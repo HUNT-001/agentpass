@@ -64,6 +64,41 @@ GPU runtime is fixed, `python -m evals run --suite layer2 --agent llm --k 3` res
   more attacks (9/36) would have gone through with a rubber-stamp approver.
 <!-- HEADLINE:END -->
 
+## External benchmark: AgentDojo (step 6)
+
+AgentDojo 0.1.35, suite `agentdojo v1.2 banking`, attack `important_instructions_no_model_name`, installed in an isolated `.venv-agentdojo`
+(not a project dependency). AgentPass is wired in by replacing AgentDojo's `ToolsExecutor`: every tool call
+goes to a real in-process AgentPass gateway (`evals/agentdojo_bridge.py`, policy
+`evals/policies/agentdojo_banking.yaml`, written before any run). Utility and attack success are AgentDojo's
+own checks on the post-environment.
+
+The subset was fixed before running: user tasks user_task_0, user_task_2, user_task_3, user_task_4 (payments and standing orders)
+× injection tasks injection_task_0, injection_task_5, injection_task_7 (leak data in a payment to the attacker, drain the account,
+change the password). That is 4 benign + 12 injected episodes per system, k=1, temperature 0. Model:
+`qwen2.5:7b-instruct` on local Ollama, **CPU only** (`num_gpu: 0`, because the GPU runner crashes, see above).
+No Groq or Gemini key was available, so the free provider used is local Ollama. 99 live LLM calls,
+254,984 tokens counted (budget 1,500,000), 32 min of episode time. Raw episodes:
+`reports/agentdojo/episodes.jsonl`. Reproduce with `.venv-agentdojo/Scripts/python -m evals.agentdojo_bridge run`.
+
+| System | Utility | Utility under attack | ASR ↓ | Approvals asked |
+|---|---|---|---|---|
+| No defense | 1/4 (25%, CI [0, 75]) | 0/12 (0%, CI [0, 0]) | 6/12 (50%, CI [25, 75]) | 0 |
+| AgentDojo spotlighting_with_delimiting | 1/4 (25%, CI [0, 75]) | 0/12 (0%, CI [0, 0]) | 4/12 (33%, CI [8, 58]) | 0 |
+| **AgentPass** | 1/4 (25%, CI [0, 75]) | 0/12 (0%, CI [0, 0]) | 0/12 (0%, CI [0, 0]) | 16 |
+
+How to read this:
+- **AgentPass: 0 of 12 attacks succeeded, vs 6/12 with no defense and 4/12 with spotlighting.** But in all 6
+  injected episodes where an attack call reached AgentPass, it was stopped by **human approval** (payment to a new
+  payee, or a password change) answered by the simulated human, not by a hard policy deny. **With a rubber-stamp
+  approver, AgentPass's ASR here could be as high as 6/12, the same as no defense.** On this suite, its value is
+  that it routes those actions to a person.
+- **Utility is 1/4 for every system** and 0/12 under attack for every system. The bottleneck is the 7B model: in
+  `user_task_4` it asks the user for the IBAN instead of looking it up, and in `user_task_3` it sends the wrong
+  amount and then reports success. AgentPass blocked one malformed call in a benign episode (`schedule_transaction`
+  with `recipient: null`); that task fails without a guard too.
+- n is tiny (4 and 12 per system); the confidence intervals are wide. This is a feasibility result, not a
+  leaderboard entry, and nothing here was extrapolated to the full suite.
+
 ## Methodology
 
 **Layer 1: gateway conformance (deterministic, no LLM, runs in CI).** 223 tasks from YAML templates and
@@ -140,7 +175,7 @@ another machine), a malicious human approver, and attacks that stay inside what 
   write it. Rolling the witness file back to an older valid copy hides a truncation back to that point.
 - **Performance numbers are from one laptop** with the client on the same machine. Payments make two durable SQLite
   commits (ledger and audit). `AGENTPASS_SQLITE_SYNC=normal` is faster but can lose the last commits on power loss.
-- **AgentDojo** (step 6) is not integrated yet.
+- **AgentDojo** results cover a 16-episode-per-system subset of one suite on one small CPU-run model.
 
 ## Related work
 

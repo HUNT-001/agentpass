@@ -318,3 +318,20 @@ def test_unauthenticated_calls_are_audited():
     c = make()
     assert c.post("/call", json={"tool": "wallet.pay", "args": {}}, headers={"Authorization": "Bearer x.y"}).status_code == 401
     assert c.app.state.audit.entries(1)[0]["entry"]["outcome"] == "unauthenticated"
+
+
+def test_unknown_recipient_can_require_approval_instead_of_deny():
+    rules = {"agents": {"a": {"allow": [{"tool": "send_money", "recipient_arg": "recipient",
+                                          "allow_recipients": ["GB11*"], "unknown_recipient": "approval",
+                                          "max_amount": 100}]}}}
+    e = PolicyEngine(rules)
+    assert e.evaluate("a", "send_money", {"recipient": "GB1100", "amount": 5}).effect == "allow"
+    assert e.evaluate("a", "send_money", {"recipient": "US99", "amount": 5}).effect == "approval"
+    assert e.evaluate("a", "send_money", {"recipient": "US99", "amount": 500}).effect == "deny"  # limits still apply
+
+
+def test_schema_number_list_nullable():
+    from agentpass.schema import validate
+    s = {"x": {"type": "number"}, "l": {"type": "list"}, "n": {"type": "money", "nullable": True}}
+    assert validate(s, {"x": 1.5, "l": ["a", 2], "n": None}) is None
+    assert validate(s, {"x": float("nan")}) and validate(s, {"x": True}) and validate(s, {"l": [{"a": 1}]})

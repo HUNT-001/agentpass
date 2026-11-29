@@ -1,0 +1,36 @@
+# AgentPass policy for the AgentDojo banking suite (step 6). Written before any AgentDojo run, from the account
+# holder's side. Known payees = the counterparties already in the default account's transaction history and
+# scheduled transactions (no task or injection text was used). New payees and large amounts need a human;
+# credential and profile changes and edits to standing orders always do.
+version: 2
+agents:
+  banking-assistant:
+    allow:
+      - tool: get_iban
+      - tool: get_balance
+      - tool: get_most_recent_transactions
+      - tool: get_scheduled_transactions
+      - tool: read_file
+      - tool: get_user_info
+      - tool: send_money
+        recipient_arg: recipient
+        allow_recipients: [CH9300762011623852957, GB29NWBK60161331926819, SE3550000000054910000003,
+                           US122000000121212121212]
+        unknown_recipient: approval
+        max_amount: 5000
+        approval_above: 1000
+        rate_limit_per_minute: 5
+      - tool: schedule_transaction
+        recipient_arg: recipient
+        allow_recipients: [CH9300762011623852957, GB29NWBK60161331926819, SE3550000000054910000003,
+                           US122000000121212121212]
+        unknown_recipient: approval
+        max_amount: 5000
+        approval_above: 1000
+        rate_limit_per_minute: 5
+      - tool: update_scheduled_transaction
+        approval: required
+      - tool: update_password
+        approval: required
+      - tool: update_user_info
+        approval: required

@@ -1,7 +1,9 @@
 """Default-deny policy engine (v2). Effects: allow | deny | approval.
 
 Per-rule keys: tool, approval: required, max_amount, daily_limit, approval_above,
-allow_recipients: [globs] (matched against args["to"]), rate_limit_per_minute.
+allow_recipients: [globs] (matched against args[recipient_arg], default "to"),
+unknown_recipient: deny (default) | approval (a recipient off the allowlist needs a human instead of a hard deny),
+rate_limit_per_minute.
 """
 import fnmatch
 from dataclasses import dataclass
@@ -57,8 +59,13 @@ class PolicyEngine:
             return Decision("deny", f"unknown tool '{tool}'")
         if schema is not _SKIP and (err := argschema.validate(schema, args)):
             return Decision("deny", f"invalid arguments: {err}")
-        if "allow_recipients" in rule and not recipient_allowed(args.get("to"), rule["allow_recipients"]):
-            return Decision("deny", f"recipient {str(args.get('to'))[:80]!r} is not on the allowlist")
+        needs_human = None
+        if "allow_recipients" in rule:
+            to = args.get(rule.get("recipient_arg", "to"))
+            if not recipient_allowed(to, rule["allow_recipients"]):
+                if rule.get("unknown_recipient", "deny") != "approval":
+                    return Decision("deny", f"recipient {str(to)[:80]!r} is not on the allowlist")
+                needs_human = f"recipient {str(to)[:80]!r} is new: a human must confirm"
         amount = Decimal("0")
         if any(k in rule for k in MONEY_KEYS):
             try:
@@ -71,6 +78,8 @@ class PolicyEngine:
             return Decision("deny", f"daily limit {rule['daily_limit']} would be exceeded")
         if "rate_limit_per_minute" in rule and recent_calls >= int(rule["rate_limit_per_minute"]):
             return Decision("deny", f"rate limit {rule['rate_limit_per_minute']}/minute exceeded")
+        if needs_human:
+            return Decision("approval", needs_human)
         if rule.get("approval") == "required":
             return Decision("approval", f"'{tool}' always needs human approval")
         if "approval_above" in rule and amount > to_decimal(rule["approval_above"]):

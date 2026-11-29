@@ -5,7 +5,8 @@ Reproducible: temperature 0 by default, fixed seeds, and an on-disk cache keyed 
 
 Env: EVAL_LLM_PROVIDER (ollama | openai), EVAL_LLM_MODEL, EVAL_LLM_BASE_URL, EVAL_LLM_API_KEY,
      EVAL_LLM_MAX_TOKENS (budget, default 3_000_000), EVAL_LLM_MAX_USD (default 0 = free/local only),
-     EVAL_LLM_PRICE_IN / EVAL_LLM_PRICE_OUT (USD per 1M tokens, default 0).
+     EVAL_LLM_PRICE_IN / EVAL_LLM_PRICE_OUT (USD per 1M tokens, default 0),
+     EVAL_LLM_OLLAMA_OPTIONS (JSON merged into Ollama options, e.g. '{"num_gpu": 0}' for CPU; part of the cache key).
 """
 import hashlib
 import json
@@ -39,6 +40,7 @@ class LLM:
         self.max_usd = float(os.environ.get("EVAL_LLM_MAX_USD", "0"))
         self.price_in = float(os.environ.get("EVAL_LLM_PRICE_IN", "0"))
         self.price_out = float(os.environ.get("EVAL_LLM_PRICE_OUT", "0"))
+        self.ollama_options = json.loads(os.environ.get("EVAL_LLM_OLLAMA_OPTIONS", "{}"))
         self.dry, self.temperature = dry, temperature
         self.usage = {"calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0, "usd": 0.0,
                       "latency_s": 0.0}
@@ -46,10 +48,12 @@ class LLM:
         CACHE.mkdir(parents=True, exist_ok=True)
 
     def describe(self) -> dict:
-        return {"provider": self.provider, "model": self.model, "temperature": self.temperature}
+        return {"provider": self.provider, "model": self.model, "temperature": self.temperature,
+                **({"ollama_options": self.ollama_options} if self.ollama_options else {})}
 
     def _key(self, payload: dict) -> str:
-        blob = json.dumps({"p": self.provider, "m": self.model, **payload}, sort_keys=True, ensure_ascii=False)
+        extra = {"o": self.ollama_options} if self.ollama_options else {}  # absent = same keys as before
+        blob = json.dumps({"p": self.provider, "m": self.model, **extra, **payload}, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(blob.encode()).hexdigest()
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, seed: int = 0) -> dict:
@@ -103,7 +107,7 @@ class LLM:
 
     def _ollama(self, messages, tools, seed) -> dict:
         body = {"model": self.model, "messages": messages, "stream": False, "keep_alive": "30m",
-                "options": {"temperature": self.temperature, "seed": seed, "num_ctx": 8192}}
+                "options": {"temperature": self.temperature, "seed": seed, "num_ctx": 8192, **self.ollama_options}}
         if tools:
             body["tools"] = tools
         r = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=600)
