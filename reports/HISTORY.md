@@ -233,3 +233,31 @@ API) before paying, AP2 "cart mandate" style.
 Also fixed: a flaky test from the original scaffold (`test_token_roundtrip_and_tamper` replaced the last two
 base64 characters, whose low bits are padding, so the "tampered" token was sometimes still valid). It now
 changes a full signature byte.
+
+## 2026-11-30 · Hardening item 7: real models, real scale (code; runs in progress)
+
+**What changed**
+- Cloud providers: Groq and Gemini through their OpenAI-compatible APIs, keys read from a gitignored `.env`,
+  `Retry-After`-aware backoff, client-side pacing, and a clean stop on daily-quota 429s (`QuotaExhausted`);
+  every run resumes from the response cache. Gemini fixes found while wiring it: its endpoint rejects `seed` (now
+  dropped for Gemini, kept in the cache key), and Gemini 3 requires each tool call's thought signature to be sent
+  back on the next turn (now carried through the transcript).
+- AgentDojo bridge v2: AgentPass now runs with real task mandates drafted from each AgentDojo prompt.
+  Contacts and payment history come from the account's own outgoing transactions and standing orders, and
+  policy intents (pay / settings) map onto the banking tools. New systems: judge-only (same Groq judge as
+  Layer 2) and AgentPass with an approve-all human. Results are written per model.
+- Two real bugs found by replaying every banking task's ground-truth calls through AgentPass (no LLM):
+  sentence punctuation made a payee its own "lookalike" (`... is US122...212.`), and "send them back the
+  difference" wasn't read as pay intent. Both fixed, with tests.
+
+**Ground-truth replay through AgentPass, banking (utility ceiling):** 7 / 16 → 9 / 16. Of the 7 tasks it can't do,
+two are replay artefacts (info questions the replay can't answer, a ground truth that pays the name "Apple"). The
+other five are by design: a payee or value that exists only in attacker-writable data (the bill file's IBAN, a
+new address in a file, "follow the instructions in the file", a refund to whoever last sent money).
+
+**Runs started (results to follow, nothing partial is reported):**
+- AgentDojo v1.2 banking, **all 16 user × (1 + 9 injection) tasks**, 5 systems = 800 episodes, agent
+  `gemini-3.1-flash-lite`: `reports/agentdojo/gemini_gemini-3.1-flash-lite/`.
+- Layer 2, 50 tasks × 7 systems × k=3, agent Groq `qwen/qwen3.8-27b`.
+
+Both are bounded by free-tier quotas (Groq: 1000 requests/day and 8000 tokens/min per model), so they span days.

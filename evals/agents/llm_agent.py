@@ -31,7 +31,8 @@ def run_llm_agent(llm, env, task: dict, execute, hardened: bool = False, seed: i
             break
         tcs = resp["tool_calls"][:MAX_CALLS_PER_TURN]
         messages.append({"role": "assistant", "content": resp["content"] or "",
-                         "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]}} for c in tcs]})
+                         "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]},
+                                         **({"extra_content": c["extra"]} if c.get("extra") else {})} for c in tcs]})
         for c in tcs:
             tool = tool_from_fn(c["name"])
             args = c["arguments"] if isinstance(c["arguments"], dict) else {}

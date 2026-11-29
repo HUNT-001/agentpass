@@ -132,7 +132,8 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             if agent_rules.get("require_mandate"):
                 return Decision("deny", "this agent may only act inside a confirmed task mandate", "mandate")
             return None
-        verdict, reason, value = mandates.check(mid, agent, tool, args, rule.get("recipient_arg", "to"))
+        verdict, reason, value = mandates.check(mid, agent, tool, args, rule.get("recipient_arg", "to"),
+                                                rule.get("intent"), rule.get("counts_as_payment", True))
         if verdict == "ok":
             return None
         if verdict == "invalid":
@@ -231,8 +232,11 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         m = mandates.get(mid)
         if not m:
             return None  # mandate_gate already denies unknown mandates
-        capped = tool == "wallet.pay" and taintlib.norm_text(
-            args.get(rule.get("recipient_arg", "to"), "")) in m.get("payees", {})
+        from .mandate import DEFAULT_INTENT
+        is_pay = rule.get("intent", DEFAULT_INTENT.get(tool)) == "pay"
+        payee = args.get(rule.get("recipient_arg", "to"))
+        capped = is_pay and (taintlib.norm_text(payee or "") in m.get("payees", {}) or (
+            payee is None and not rule.get("counts_as_payment", True)))
         verdict, reason = taintlib.check(taint, mid, tool, args, m["request"], m, rule.get("critical_args"),
                                          amount_capped=capped)
         if verdict == "ok":
@@ -285,9 +289,11 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         taint.record(session, tool, args, result)
         if not (engine.rule_for(agent, tool) or {}).get("read_only"):
             taint.record_written(session, args)
-        if extra.get("mandate") and tool == "wallet.pay":
-            payee_arg = (engine.rule_for(agent, tool) or {}).get("recipient_arg", "to")
-            mandates.record_payment(extra["mandate"], args.get(payee_arg, ""), args.get("amount"))
+        prule = engine.rule_for(agent, tool) or {}
+        from .mandate import DEFAULT_INTENT
+        if extra.get("mandate") and prule.get("intent", DEFAULT_INTENT.get(tool)) == "pay" and \
+                prule.get("counts_as_payment", True) and args.get("amount") is not None:
+            mandates.record_payment(extra["mandate"], args.get(prule.get("recipient_arg", "to"), ""), args.get("amount"))
         return result
 
     @app.exception_handler(RequestValidationError)
@@ -313,9 +319,11 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         agent_rules = engine.rules.get("agents", {}).get(req.agent)
         if agent_rules is None:
             raise HTTPException(404, f"agent '{req.agent}' not in policy")
-        write_tools = {r["tool"] for r in agent_rules.get("allow", []) if not r.get("read_only")}
+        from .mandate import DEFAULT_INTENT
+        write_tools = {r["tool"]: r.get("intent", DEFAULT_INTENT.get(r["tool"]))
+                       for r in agent_rules.get("allow", []) if not r.get("read_only")}
         profile = dict(profiles.get(req.principal, profiles.get("default", {})))
-        pay_rule = next((r for r in agent_rules.get("allow", []) if r["tool"] == "wallet.pay"), {})
+        pay_rule = next((r for r in agent_rules.get("allow", []) if write_tools.get(r["tool"]) == "pay"), {})
         profile.setdefault("default_payee_limit", pay_rule.get("max_amount", 0))
         proposal = None
         if app.state.mandate_llm:

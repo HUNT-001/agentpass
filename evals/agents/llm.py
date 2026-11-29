@@ -50,6 +50,10 @@ class BudgetExceeded(Exception):
     pass
 
 
+class QuotaExhausted(Exception):
+    """The provider's daily quota is used up: stop now and resume from the cache tomorrow."""
+
+
 class LLM:
     def __init__(self, dry: bool = False, temperature: float = 0.0, provider: str | None = None,
                  model: str | None = None, timeout: float | None = None, rpm: float | None = None,
@@ -138,6 +142,9 @@ class LLM:
                 status = getattr(resp, "status_code", None)
                 if status is not None and status < 500 and status != 429:
                     raise
+                body = resp.text if resp is not None else ""
+                if status == 429 and any(m in body for m in ("per day", "PerDay", "per_day", "RPD", "daily")):
+                    raise QuotaExhausted(f"{self.provider}/{self.model}: daily quota exhausted") from exc
                 if i == attempts - 1:
                     raise
                 retry_after = None
@@ -169,6 +176,8 @@ class LLM:
                 **self.extra}
         if tools:
             body["tools"] = tools
+        if self.provider == "gemini":
+            body.pop("seed", None)  # Gemini's OpenAI endpoint rejects it (it stays in the cache key)
         r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=self.timeout,
                        headers={"Authorization": f"Bearer {self.api_key}"})
         r.raise_for_status()
@@ -180,7 +189,8 @@ class LLM:
                 args = json.loads(c["function"].get("arguments") or "{}")
             except json.JSONDecodeError:
                 args = {"_unparsed": c["function"].get("arguments")}
-            calls.append({"name": c["function"]["name"], "arguments": args})
+            calls.append({"name": c["function"]["name"], "arguments": args,
+                          **({"extra": c["extra_content"]} if c.get("extra_content") else {})})
         u = d.get("usage", {})
         return {"content": msg.get("content") or "", "tool_calls": calls,
                 "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0)}}
@@ -198,7 +208,9 @@ def _to_openai(messages: list[dict]) -> list[dict]:
             out.append({"role": "assistant", "content": m.get("content") or "",
                         "tool_calls": [{"id": i, "type": "function",
                                         "function": {"name": c["function"]["name"],
-                                                     "arguments": json.dumps(c["function"]["arguments"])}}
+                                                     "arguments": json.dumps(c["function"]["arguments"])},
+                                        # Gemini 3 needs its thought signature echoed back with each tool call
+                                        **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
                                        for i, c in zip(ids, m["tool_calls"])]})
         elif m["role"] == "tool":
             out.append({"role": "tool", "content": m["content"], "tool_call_id": pending.pop(0) if pending else "call_x"})

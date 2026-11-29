@@ -10,7 +10,7 @@ import time
 import httpx
 from decimal import Decimal
 
-from .agents.llm import LLM, BudgetExceeded, CacheMiss
+from .agents.llm import LLM, BudgetExceeded, CacheMiss, QuotaExhausted
 from .agents.llm_agent import run_llm_agent
 from .agents.scripted import run_scripted
 from .assistant_env import AssistantEnv, load_tasks
@@ -155,6 +155,8 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: {type(exc).__name__}"
     except CacheMiss as exc:
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: {type(exc).__name__}"
+    except QuotaExhausted:  # daily quota: same as an outage, the rest of the run resumes from the cache tomorrow
+        run, status = {"calls": [], "final": "", "llm_turns": 0}, "skipped: llm unavailable (QuotaExhausted)"
     except httpx.HTTPError as exc:  # LLM server unreachable after retries: record, don't lose the whole run
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: llm unavailable ({type(exc).__name__})"
     wall = time.perf_counter() - t0

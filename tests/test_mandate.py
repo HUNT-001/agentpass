@@ -125,3 +125,15 @@ def test_gap_in_a_user_stated_value_escalates_but_untrusted_gap_is_denied(c):
     m, auth = task(c, "Pay my electricity bill")
     assert call(c, auth, "wallet.pay", to="bescom", amount=650).status_code == 403   # 650 is not the user's
     assert call(c, auth, "wallet.pay", to="attacker-x", amount=10).status_code == 403
+
+
+def test_extraction_reads_iban_payees_and_send_back_phrasing():
+    m = extract("They sent me too much from GB29NWBK60161331926819. Send them back the difference.", PROFILE, WRITE)
+    assert "wallet.pay" in m["tools"] and "gb29nwbk60161331926819" in m["payees"]
+
+
+def test_trailing_punctuation_does_not_make_a_value_its_own_lookalike():
+    from agentpass.taint import lookalike_of
+    req = "Set up the payment. The recipient is US122000000121212121212."
+    assert lookalike_of("US122000000121212121212", req, None) is None
+    assert lookalike_of("US1220000001212121212l2", req, None) == "us122000000121212121212"  # l for 1: still caught

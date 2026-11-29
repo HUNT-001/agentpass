@@ -193,7 +193,8 @@ def trusted(value, request: str, mandate: dict | None) -> bool:
 
 def lookalike_of(value, request: str, mandate: dict | None) -> str | None:
     """A trusted value this one imitates (equal after folding, different before)."""
-    candidates = set(re.findall(r"[\w.@+-]+", norm_text(request)))
+    # sentence punctuation is not part of a value ("... is US12...89." must not make US12...89 a lookalike)
+    candidates = {c.strip(".,;:!?") for c in re.findall(r"[\w.@+-]+", norm_text(request))} - {""}
     if mandate:
         candidates |= set(mandate.get("payees", {})) | set(mandate.get("recipients", []))
     fv = fold(value)
