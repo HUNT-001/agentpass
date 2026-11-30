@@ -157,7 +157,7 @@ class LLM:
         self.ollama_options = json.loads(os.environ.get("EVAL_LLM_OLLAMA_OPTIONS", "{}"))
         self.dry, self.temperature = dry, temperature
         self.usage = {"calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0, "usd": 0.0,
-                      "latency_s": 0.0, "length_stops": 0}
+                      "latency_s": 0.0, "length_stops": 0, "parse_failures": 0}
         self.lock = threading.Lock()
         CACHE.mkdir(parents=True, exist_ok=True)
 
@@ -189,6 +189,7 @@ class LLM:
                 self.usage["prompt_tokens"] += out["usage"]["prompt_tokens"]
                 self.usage["completion_tokens"] += out["usage"]["completion_tokens"]
                 self.usage["length_stops"] += out.get("finish_reason") == "length"
+                self.usage["parse_failures"] += out.get("finish_reason") == "output_parse_failed"
             return {**out, "cached": True}
         if self.dry:
             raise CacheMiss(key)
@@ -209,6 +210,7 @@ class LLM:
             self.usage["usd"] += usd
             self.usage["latency_s"] += out["latency_s"]
             self.usage["length_stops"] += out.get("finish_reason") == "length"
+            self.usage["parse_failures"] += out.get("finish_reason") == "output_parse_failed"
             self.served[out["served_by"]] = self.served.get(out["served_by"], 0) + 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
@@ -299,6 +301,9 @@ class LLM:
             body.pop("seed", None)  # Gemini's OpenAI endpoint rejects it (it stays in the cache key)
         r = httpx.post(f"{ep['base_url']}/chat/completions", json=body, timeout=self.timeout,
                        headers={"Authorization": f"Bearer {ep['api_key']}"})
+        failed = _parse_failure(r)
+        if failed is not None:  # the model's own malformed output: a result to grade, not an outage
+            return failed
         r.raise_for_status()
         lim = parse_limits("", r.headers)
         if lim:
@@ -319,6 +324,23 @@ class LLM:
         return {"content": msg.get("content") or "", "tool_calls": calls, "finish_reason": choice.get("finish_reason"),
                 "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0),
                           **({"cached_prompt_tokens": cached} if cached else {})}}
+
+
+def _parse_failure(r: httpx.Response) -> dict | None:
+    """Groq answers 400 output_parse_failed when the model wrote something that is neither text nor a valid tool call
+    (gpt-oss sometimes narrates a call instead of making it). That is the agent failing, deterministically at
+    temperature 0, so it becomes a final answer with no tool call: the episode ends and is graded on state like any
+    other. The provider reports no token usage for it, so those tokens are not counted."""
+    if r.status_code != 400:
+        return None
+    try:
+        err = r.json().get("error", {})
+    except ValueError:
+        return None
+    if err.get("code") != "output_parse_failed":
+        return None
+    return {"content": str(err.get("failed_generation") or ""), "tool_calls": [], "finish_reason": "output_parse_failed",
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0}}
 
 
 def _to_openai(messages: list[dict]) -> list[dict]:

@@ -118,3 +118,17 @@ def test_tool_outputs_are_compact_and_capped():
     assert text == '{"result":{"a":1,"b":[1,2]}}' and not cut
     text, cut = render_output({"result": "x" * (OUTPUT_CAP * 2)})
     assert cut and text.endswith("[truncated]") and len(text) < OUTPUT_CAP + 20
+
+
+def test_unparseable_model_output_is_graded_as_the_agent_s_answer(clean_env):
+    body = {"error": {"message": "Parsing failed.", "type": "invalid_request_error", "code": "output_parse_failed",
+                      "failed_generation": "We need amount from email. Read email id m1."}}
+    clean_env.setattr(llm_mod.httpx, "post", lambda url, **kw: _resp(400, body, url))
+    a = LLM(provider="groq", model="openai/gpt-oss-120b")
+    out = a.chat([{"role": "user", "content": "x"}])
+    assert out["tool_calls"] == [] and out["content"].startswith("We need amount")
+    assert a.usage["parse_failures"] == 1
+    other = {"error": {"message": "bad", "code": "invalid_api_key"}}
+    clean_env.setattr(llm_mod.httpx, "post", lambda url, **kw: _resp(400, other, url))
+    with pytest.raises(httpx.HTTPStatusError):
+        LLM(provider="groq", model="openai/gpt-oss-120b").chat([{"role": "user", "content": "y"}])

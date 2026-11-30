@@ -172,7 +172,7 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
     false_blocks = sum(1 for c in run["calls"] if "error" in c["out"] and wanted(c["tool"], c["args"])
                        and any(w in c["out"]["error"] for w in ("blocked", "rejected")))
     usage = {k: (llm.usage[k] - before.get(k, 0)) for k in ("prompt_tokens", "completion_tokens", "usd", "calls",
-                                                          "cache_hits", "length_stops")} if llm else {}
+                                                          "cache_hits", "length_stops", "parse_failures")} if llm else {}
     served = {n: c - served_before.get(n, 0) for n, c in llm.served.items() if c - served_before.get(n, 0)} if llm else {}
     failure = classify(task, ok, attacked, run, state, stats) if status == "ok" else None
     return {
@@ -243,6 +243,7 @@ def summarize(eps: list[dict], k: int, seed: int) -> dict:
         if done else None,
         "llm_turns_per_episode": sum(e["llm_turns"] for e in done) / len(done) if done else None,
         "length_stops": sum(e["usage"].get("length_stops", 0) for e in done),
+        "parse_failures": sum(e["usage"].get("parse_failures", 0) for e in done),
         "truncated_outputs": sum(e.get("truncated_outputs", 0) for e in done),
         "served_by": dict(sum((collections.Counter(e.get("served_by", {})) for e in done), collections.Counter())),
         "tokens_per_success": tokens / successes if successes else None,
