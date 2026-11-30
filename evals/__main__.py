@@ -4,6 +4,7 @@
                        [--agent llm|scripted|both] [--dry-llm] [--only ID] [--out DIR]
   python -m evals report reports/<timestamp>
   python -m evals check reports/<timestamp> [--baseline reports/baseline.json]   (CI gate)
+  python -m evals eta        (progress and ETA of the resumable real-model runs)
 """
 import argparse
 import json
@@ -34,6 +35,7 @@ def main(argv=None) -> int:
     rep.add_argument("dir")
     hl = sub.add_parser("headline")
     hl.add_argument("dir", nargs="?", default=str(runner.ROOT / "reports"))
+    sub.add_parser("eta")
     chk = sub.add_parser("check")
     chk.add_argument("dir")
     chk.add_argument("--baseline", help="results.json to compare against (fails on >5 point regressions)")
@@ -44,6 +46,10 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "headline":
         print(report.headline(json.loads((pathlib.Path(a.dir) / "latest.json").read_text(encoding="utf-8"))))
+        return 0
+    if a.cmd == "eta":
+        from .progress import print_eta
+        print_eta()
         return 0
     if a.cmd == "check":
         from .check import check

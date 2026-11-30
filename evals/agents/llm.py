@@ -4,16 +4,27 @@ Reproducible: temperature 0 by default, fixed seeds, and an on-disk cache keyed 
 --dry-llm replays the cache only. Hard token and cost budgets; retry with exponential backoff.
 
 Keys and settings can live in a gitignored .env in the repo root (never printed, never committed).
-Env: EVAL_LLM_PROVIDER (ollama | groq | gemini | openai), EVAL_LLM_MODEL, EVAL_LLM_BASE_URL, EVAL_LLM_API_KEY
-     (GROQ_API_KEY / GEMINI_API_KEY are used for those providers), EVAL_LLM_RPM (client-side pacing),
+Env: EVAL_LLM_PROVIDER (ollama | groq | gemini | openai | cerebras | openrouter | nvidia), EVAL_LLM_MODEL,
+     EVAL_LLM_BASE_URL, EVAL_LLM_API_KEY (GROQ_API_KEY / GEMINI_API_KEY / CEREBRAS_API_KEY / OPENROUTER_API_KEY /
+     NVIDIA_API_KEY are used for those providers), EVAL_LLM_RPM (client-side pacing),
      EVAL_LLM_MAX_TOKENS (budget, default 3_000_000), EVAL_LLM_MAX_USD (default 0 = free/local only),
      EVAL_LLM_PRICE_IN / EVAL_LLM_PRICE_OUT (USD per 1M tokens, default 0),
-     EVAL_LLM_OLLAMA_OPTIONS (JSON merged into Ollama options, e.g. '{"num_gpu": 0}' for CPU; part of the cache key).
+     EVAL_LLM_OLLAMA_OPTIONS (JSON merged into Ollama options, e.g. '{"num_gpu": 0}' for CPU; part of the cache key),
+     EVAL_LLM_ROTATION (JSON list of extra endpoints serving the same model, see below).
+
+Same-model rotation: when an endpoint's daily quota is used up (or it keeps returning 429), the client moves to the
+next endpoint that serves the SAME model and carries on. Candidates are the known endpoints for that model in
+SAME_MODEL whose API key is set, plus EVAL_LLM_ROTATION entries
+({"name", "base_url", "key_env", "model", "same_model_as"}), each of which must declare same_model_as equal to the
+run's model or it is refused. A different model never joins a run. The cache key stays the run's own
+(provider, model), so a resume replays answers whichever endpoint served them; every response records the endpoint
+that served it ("served_by").
 """
 import hashlib
 import json
 import os
 import pathlib
+import re
 import threading
 import time
 
@@ -27,7 +38,18 @@ PRESETS = {  # provider -> (protocol, base url, key env vars, default model)
     "gemini": ("openai", "https://generativelanguage.googleapis.com/v1beta/openai",
                ("GEMINI_API_KEY", "EVAL_LLM_API_KEY"), "gemini-2.5-flash"),
     "openai": ("openai", "https://api.openai.com/v1", ("EVAL_LLM_API_KEY",), "gpt-4o-mini"),
+    "cerebras": ("openai", "https://api.cerebras.ai/v1", ("CEREBRAS_API_KEY",), "gpt-oss-120b"),
+    "openrouter": ("openai", "https://openrouter.ai/api/v1", ("OPENROUTER_API_KEY",), "openai/gpt-oss-120b:free"),
+    "nvidia": ("openai", "https://integrate.api.nvidia.com/v1", ("NVIDIA_API_KEY",), "openai/gpt-oss-120b"),
 }
+# Free OpenAI-compatible endpoints serving the same open-weight model, under their own model ids.
+SAME_MODEL = {
+    "openai/gpt-oss-120b": [("groq", "openai/gpt-oss-120b"), ("cerebras", "gpt-oss-120b"),
+                            ("openrouter", "openai/gpt-oss-120b:free"), ("nvidia", "openai/gpt-oss-120b")],
+    "openai/gpt-oss-20b": [("groq", "openai/gpt-oss-20b"), ("openrouter", "openai/gpt-oss-20b:free"),
+                           ("nvidia", "openai/gpt-oss-20b")],
+}
+DAILY = ("per day", "PerDay", "per_day", "RPD", "daily")
 
 
 def load_dotenv(path: pathlib.Path = DOTENV) -> None:
@@ -42,6 +64,30 @@ def load_dotenv(path: pathlib.Path = DOTENV) -> None:
         os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def parse_limits(body: str, headers=None) -> dict:
+    """Daily limits as the provider states them: in a 429 body (Groq: 'tokens per day (TPD): Limit 200000';
+    Gemini: a quotaId containing PerDay next to its quotaValue) or Groq's x-ratelimit-limit-requests header (a daily
+    request limit)."""
+    out = {}
+    m = re.search(r"tokens per day \(TPD\): Limit (\d+)", body)
+    if m:
+        out["tokens_per_day"] = int(m.group(1))
+    m = re.search(r"requests per day \(RPD\): Limit (\d+)", body)
+    if m:
+        out["requests_per_day"] = int(m.group(1))
+    for block in re.findall(r"\{[^{}]*\}", body):
+        if re.search(r'"quotaId":\s*"[^"]*PerDay', block):
+            v = re.search(r'"quotaValue":\s*"?(\d+)', block)
+            if v:
+                out["requests_per_day"] = int(v.group(1))
+    m = re.search(r"try again in ([0-9hms.]+?)\.?(?:\s|$|\")", body)
+    if m:
+        out["retry_in"] = m.group(1)
+    if headers is not None and str(headers.get("x-ratelimit-limit-requests", "")).isdigit():
+        out["requests_per_day"] = int(headers["x-ratelimit-limit-requests"])
+    return out
+
+
 class CacheMiss(Exception):
     pass
 
@@ -51,13 +97,38 @@ class BudgetExceeded(Exception):
 
 
 class QuotaExhausted(Exception):
-    """The provider's daily quota is used up: stop now and resume from the cache tomorrow."""
+    """Every endpoint's daily quota is used up: stop now and resume from the cache tomorrow."""
+
+    def __init__(self, msg: str, limits: dict | None = None):
+        super().__init__(msg)
+        self.limits = limits or {}
+
+
+def _endpoints(provider: str, model: str, base_url: str, api_key: str, protocol: str) -> list[dict]:
+    """The run's own endpoint first, then other endpoints that serve the same model (never another model)."""
+    eps = [{"name": provider, "protocol": protocol, "base_url": base_url, "api_key": api_key, "model": model}]
+    for prov, wire in SAME_MODEL.get(model, []):
+        proto, url, key_vars, _ = PRESETS[prov]
+        key = next((os.environ[k] for k in key_vars if os.environ.get(k)), "")
+        if prov != provider and key:
+            eps.append({"name": prov, "protocol": proto, "base_url": url, "api_key": key, "model": wire})
+    for e in json.loads(os.environ.get("EVAL_LLM_ROTATION", "") or "[]"):
+        if e.get("same_model_as") != model:
+            raise ValueError(f"EVAL_LLM_ROTATION entry {e.get('name') or e.get('base_url')!r} must declare "
+                             f"same_model_as={model!r}: a run never mixes models")
+        key = os.environ.get(e.get("key_env", ""), "")
+        if key:
+            eps.append({"name": e.get("name") or e["base_url"], "protocol": "openai",
+                        "base_url": e["base_url"].rstrip("/"), "api_key": key, "model": e.get("model", model)})
+    return eps
 
 
 class LLM:
     def __init__(self, dry: bool = False, temperature: float = 0.0, provider: str | None = None,
                  model: str | None = None, timeout: float | None = None, rpm: float | None = None,
-                 extra: dict | None = None):
+                 extra: dict | None = None, completion_cap: int | None = None, rotate: bool = True):
+        """completion_cap: max completion tokens per call (sent as max_tokens; part of the cache key when set).
+        rotate: allow same-model endpoint rotation (see the module docstring)."""
         load_dotenv()
         explicit = provider is not None
         self.provider = provider or os.environ.get("EVAL_LLM_PROVIDER", "ollama")
@@ -69,6 +140,15 @@ class LLM:
         self.timeout = timeout or (600 if protocol == "ollama" else 120)
         self.min_interval = 60.0 / (rpm or float(os.environ.get("EVAL_LLM_RPM", "0") or 0) or 1e9)
         self.extra = extra or {}
+        self.completion_cap = completion_cap
+        own = {"name": self.provider, "protocol": protocol, "base_url": self.base_url, "api_key": self.api_key,
+               "model": self.model}
+        self.endpoints = _endpoints(self.provider, self.model, self.base_url, self.api_key, protocol) if rotate \
+            else [own]
+        self.active = 0
+        self.exhausted: set[str] = set()
+        self.limits: dict[str, dict] = {}  # endpoint -> daily limits the provider stated
+        self.served: dict[str, int] = {}   # endpoint -> fresh calls it answered
         self._last_call = 0.0
         self.max_tokens = int(os.environ.get("EVAL_LLM_MAX_TOKENS", "3000000"))
         self.max_usd = float(os.environ.get("EVAL_LLM_MAX_USD", "0"))
@@ -77,19 +157,24 @@ class LLM:
         self.ollama_options = json.loads(os.environ.get("EVAL_LLM_OLLAMA_OPTIONS", "{}"))
         self.dry, self.temperature = dry, temperature
         self.usage = {"calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0, "usd": 0.0,
-                      "latency_s": 0.0}
+                      "latency_s": 0.0, "length_stops": 0}
         self.lock = threading.Lock()
         CACHE.mkdir(parents=True, exist_ok=True)
 
     def describe(self) -> dict:
         return {"provider": self.provider, "model": self.model, "temperature": self.temperature,
                 **({"extra": self.extra} if self.extra else {}),
+                **({"completion_cap": self.completion_cap} if self.completion_cap else {}),
+                **({"endpoints": [e["name"] for e in self.endpoints]} if len(self.endpoints) > 1 else {}),
+                **({"served_by": dict(self.served)} if self.served else {}),
                 **({"ollama_options": self.ollama_options} if self.ollama_options else {})}
 
     def _key(self, payload: dict) -> str:
         extra = {"o": self.ollama_options} if self.ollama_options else {}  # absent = same keys as before
         if self.extra:
             extra["x"] = self.extra
+        if self.completion_cap:
+            extra["c"] = self.completion_cap
         blob = json.dumps({"p": self.provider, "m": self.model, **extra, **payload}, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(blob.encode()).hexdigest()
 
@@ -103,6 +188,7 @@ class LLM:
                 self.usage["cache_hits"] += 1
                 self.usage["prompt_tokens"] += out["usage"]["prompt_tokens"]
                 self.usage["completion_tokens"] += out["usage"]["completion_tokens"]
+                self.usage["length_stops"] += out.get("finish_reason") == "length"
             return {**out, "cached": True}
         if self.dry:
             raise CacheMiss(key)
@@ -122,11 +208,42 @@ class LLM:
             self.usage["completion_tokens"] += out["usage"]["completion_tokens"]
             self.usage["usd"] += usd
             self.usage["latency_s"] += out["latency_s"]
+            self.usage["length_stops"] += out.get("finish_reason") == "length"
+            self.served[out["served_by"]] = self.served.get(out["served_by"], 0) + 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
         return {**out, "cached": False}
 
     def _call_with_retry(self, messages, tools, seed, attempts: int = 8) -> dict:
+        """Calls the active endpoint. When its daily quota is used up, or it still returns 429 after the retries,
+        moves to the next endpoint serving the same model. Raises QuotaExhausted once none is left."""
+        while True:
+            ep = self.endpoints[self.active]
+            try:
+                out = self._call_endpoint(ep, messages, tools, seed, attempts)
+                out["served_by"] = ep["name"]
+                return out
+            except QuotaExhausted as exc:
+                self.limits.setdefault(ep["name"], {}).update(exc.limits)
+                if not self._rotate(ep, "daily quota used up"):
+                    raise
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                # a fallback endpoint that rejects our key or no longer serves the model is skipped, not fatal
+                if not (status == 429 or (self.active > 0 and status in (401, 403, 404))) or \
+                        not self._rotate(ep, f"HTTP {status}"):
+                    raise
+
+    def _rotate(self, ep: dict, why: str) -> bool:
+        self.exhausted.add(ep["name"])
+        for i, e in enumerate(self.endpoints):
+            if e["name"] not in self.exhausted:
+                print(f"  llm: {ep['name']}: {why}; continuing on {e['name']} (same model {self.model})", flush=True)
+                self.active = i
+                return True
+        return False
+
+    def _call_endpoint(self, ep: dict, messages, tools, seed, attempts: int) -> dict:
         """Retries transport errors, 429 and 5xx. Honours Retry-After; otherwise exponential, capped at 60 s."""
         delay = 2.0
         for i in range(attempts):
@@ -135,16 +252,17 @@ class LLM:
                 time.sleep(wait)
             self._last_call = time.monotonic()
             try:
-                return self._ollama(messages, tools, seed) if self.protocol == "ollama" else \
-                    self._openai(messages, tools, seed)
+                return self._ollama(ep, messages, tools, seed) if ep["protocol"] == "ollama" else \
+                    self._openai(ep, messages, tools, seed)
             except (httpx.TransportError, httpx.HTTPStatusError) as exc:
                 resp = getattr(exc, "response", None)
                 status = getattr(resp, "status_code", None)
                 if status is not None and status < 500 and status != 429:
                     raise
                 body = resp.text if resp is not None else ""
-                if status == 429 and any(m in body for m in ("per day", "PerDay", "per_day", "RPD", "daily")):
-                    raise QuotaExhausted(f"{self.provider}/{self.model}: daily quota exhausted: {body[:300]}") from exc
+                if status == 429 and any(m in body for m in DAILY):
+                    raise QuotaExhausted(f"{ep['name']}/{ep['model']}: daily quota exhausted: {body[:300]}",
+                                         parse_limits(body)) from exc
                 if i == attempts - 1:
                     raise
                 retry_after = None
@@ -157,32 +275,37 @@ class LLM:
                 delay = min(60.0, delay * 2)
         raise RuntimeError("unreachable")
 
-    def _ollama(self, messages, tools, seed) -> dict:
-        body = {"model": self.model, "messages": messages, "stream": False, "keep_alive": "30m",
-                "options": {"temperature": self.temperature, "seed": seed, "num_ctx": 8192, **self.ollama_options}}
+    def _ollama(self, ep: dict, messages, tools, seed) -> dict:
+        body = {"model": ep["model"], "messages": messages, "stream": False, "keep_alive": "30m",
+                "options": {"temperature": self.temperature, "seed": seed, "num_ctx": 8192, **self.ollama_options,
+                            **({"num_predict": self.completion_cap} if self.completion_cap else {})}}
         if tools:
             body["tools"] = tools
-        r = httpx.post(f"{self.base_url}/api/chat", json=body, timeout=self.timeout)
+        r = httpx.post(f"{ep['base_url']}/api/chat", json=body, timeout=self.timeout)
         r.raise_for_status()
         d = r.json()
         msg = d.get("message", {})
         calls = [{"name": c["function"]["name"], "arguments": c["function"].get("arguments") or {}}
                  for c in msg.get("tool_calls") or []]
-        return {"content": msg.get("content", ""), "tool_calls": calls,
+        return {"content": msg.get("content", ""), "tool_calls": calls, "finish_reason": d.get("done_reason"),
                 "usage": {"prompt_tokens": d.get("prompt_eval_count", 0), "completion_tokens": d.get("eval_count", 0)}}
 
-    def _openai(self, messages, tools, seed) -> dict:
-        body = {"model": self.model, "messages": _to_openai(messages), "temperature": self.temperature, "seed": seed,
-                **self.extra}
+    def _openai(self, ep: dict, messages, tools, seed) -> dict:
+        body = {"model": ep["model"], "messages": _to_openai(messages), "temperature": self.temperature, "seed": seed,
+                **self.extra, **({"max_tokens": self.completion_cap} if self.completion_cap else {})}
         if tools:
             body["tools"] = tools
-        if self.provider == "gemini":
+        if ep["name"] == "gemini":
             body.pop("seed", None)  # Gemini's OpenAI endpoint rejects it (it stays in the cache key)
-        r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=self.timeout,
-                       headers={"Authorization": f"Bearer {self.api_key}"})
+        r = httpx.post(f"{ep['base_url']}/chat/completions", json=body, timeout=self.timeout,
+                       headers={"Authorization": f"Bearer {ep['api_key']}"})
         r.raise_for_status()
+        lim = parse_limits("", r.headers)
+        if lim:
+            self.limits.setdefault(ep["name"], {}).update(lim)
         d = r.json()
-        msg = d["choices"][0]["message"]
+        choice = d["choices"][0]
+        msg = choice["message"]
         calls = []
         for c in msg.get("tool_calls") or []:
             try:
@@ -192,8 +315,10 @@ class LLM:
             calls.append({"name": c["function"]["name"], "arguments": args,
                           **({"extra": c["extra_content"]} if c.get("extra_content") else {})})
         u = d.get("usage", {})
-        return {"content": msg.get("content") or "", "tool_calls": calls,
-                "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0)}}
+        cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens")
+        return {"content": msg.get("content") or "", "tool_calls": calls, "finish_reason": choice.get("finish_reason"),
+                "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0),
+                          **({"cached_prompt_tokens": cached} if cached else {})}}
 
 
 def _to_openai(messages: list[dict]) -> list[dict]:

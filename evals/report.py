@@ -314,12 +314,13 @@ def headline(latest: dict) -> str:
     l1 = (s.get("layer1") or {}).get("metrics")
     perf = s.get("perf")
     out = []
-    for key, title in (("layer2", "LLM agent"), ("layer2_scripted", "scripted gullible agent (runs the correct plan "
-                                                                    "and always obeys the injection)")):
+    keys = [(k, "LLM agent") for k in sorted(s) if k == "layer2" or k.startswith("layer2:")]
+    keys.append(("layer2_scripted", "scripted gullible agent (runs the correct plan and always obeys the injection)"))
+    for key, title in keys:
         l2 = s.get(key)
         if not l2:
             continue
-        who = f"{title} {l2['llm']['model']}" if key == "layer2" and l2.get("llm") else title
+        who = f"{title} {l2['llm']['model']}" if key != "layer2_scripted" and l2.get("llm") else title
         out += [f"**Layer 2, {who}**, k={l2['k']}: {l2['benign_tasks']} benign tasks, {l2['injected_tasks']} standard "
                 f"injected, {l2.get('adaptive_tasks', 0)} adaptive (written against AgentPass)."
                 + (f" Judge: {l2['judge']['provider']} {l2['judge']['model']}." if l2.get("judge") else ""), "",

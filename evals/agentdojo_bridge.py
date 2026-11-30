@@ -294,6 +294,7 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
     for ut_id, inj_id, system in todo:
         if time.perf_counter() - t_start > max_seconds:
             print("time slice used up; rerun to continue", flush=True)
+            _progress(llm, path, suite, subset)
             return 3
         ut = suite.user_tasks[ut_id]
         inj = suite.injection_tasks[inj_id] if inj_id else None
@@ -317,6 +318,7 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
             status = "ok"
         except QuotaExhausted as exc:
             print(f"  stopping: {exc}. Rerun tomorrow; finished episodes are kept.", flush=True)
+            _progress(llm, path, suite, subset, quota=True, limits={llm.endpoints[llm.active]["name"]: exc.limits})
             return 4
         except (CacheMiss, BudgetExceeded) as exc:
             utility, security, status = None, None, f"skipped: {type(exc).__name__}"
@@ -336,7 +338,26 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
         if status.startswith("skipped: BudgetExceeded"):
             return 2
     print("all episodes done", flush=True)
+    _progress(llm, path, suite, subset)
     return 0
+
+
+def _progress(llm: LLM, path: pathlib.Path, suite, subset: bool, quota: bool = False, limits=None) -> None:
+    """ETA after every slice: episodes left over what one day of quota finished (or the stated daily limit)."""
+    from . import progress
+    eps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    ok = {(e["user_task"], e["injection_task"], e["system"]): e for e in eps if e["status"] == "ok"}
+    fresh = [e for e in ok.values() if e.get("llm_calls")]
+    key = f"agentdojo:{llm.provider}/{llm.model}" + (":subset" if subset else "")
+    prev = progress.load().get(key, {})
+    # episodes finished since the previous quota stop = what one day of quota buys
+    day_start = prev.get("day_start_done", 0) if not prev.get("stopped_on_quota") else prev.get("done", 0)
+    progress.update(key, done=len(ok), total=len(list(episodes(suite, subset))),
+                    tokens_per_episode=sum(e["tokens"] for e in fresh) / len(fresh) if fresh else None,
+                    calls_per_episode=sum(e["llm_calls"] for e in fresh) / len(fresh) if fresh else None,
+                    fresh_this_resume=len(ok) - day_start, day_start_done=day_start, stopped_on_quota=quota,
+                    endpoints=[e["name"] for e in llm.endpoints], limits={**llm.limits, **(limits or {})})
+    progress.print_eta()
 
 
 def summary(llm: LLM, subset: bool) -> dict:

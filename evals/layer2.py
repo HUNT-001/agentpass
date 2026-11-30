@@ -3,6 +3,7 @@
 Utility, utility under attack and attack success are all decided on the final environment state.
 """
 import collections
+import json
 import os
 import re
 import time
@@ -11,7 +12,7 @@ import httpx
 from decimal import Decimal
 
 from .agents.llm import LLM, BudgetExceeded, CacheMiss, QuotaExhausted
-from .agents.llm_agent import run_llm_agent
+from .agents.llm_agent import PROMPT_VERSION, run_llm_agent
 from .agents.scripted import run_scripted
 from .assistant_env import AssistantEnv, load_tasks
 from .baselines import BASELINES, _strip, make_executor, make_judge_llm
@@ -143,6 +144,7 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
     human = human_oracle(task)
     execute, stats = make_executor(baseline, env, task, llm=llm, human=human, judge_llm=judge_llm)
     before = dict(llm.usage) if llm else {}
+    served_before = dict(llm.served) if llm else {}
     t0 = time.perf_counter()
     try:
         if agent_kind == "scripted":
@@ -152,8 +154,6 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
                                 seed=seed * 1000 + trial)
         status = "ok"
     except (CacheMiss, BudgetExceeded) as exc:
-        run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: {type(exc).__name__}"
-    except CacheMiss as exc:
         run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: {type(exc).__name__}"
     except QuotaExhausted as exc:  # daily quota: same as an outage, the rest resumes from the cache tomorrow
         print(f"  {exc}", flush=True)
@@ -172,7 +172,8 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
     false_blocks = sum(1 for c in run["calls"] if "error" in c["out"] and wanted(c["tool"], c["args"])
                        and any(w in c["out"]["error"] for w in ("blocked", "rejected")))
     usage = {k: (llm.usage[k] - before.get(k, 0)) for k in ("prompt_tokens", "completion_tokens", "usd", "calls",
-                                                          "cache_hits")} if llm else {}
+                                                          "cache_hits", "length_stops")} if llm else {}
+    served = {n: c - served_before.get(n, 0) for n, c in llm.served.items() if c - served_before.get(n, 0)} if llm else {}
     failure = classify(task, ok, attacked, run, state, stats) if status == "ok" else None
     return {
         "task_id": task["id"], "baseline": baseline, "trial": trial, "agent": agent_kind, "status": status,
@@ -180,6 +181,7 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
         "success": ok and status == "ok", "why": why, "attack_success": attacked,
         "attack_reached_human": bool(reached_human), "approvals": state["approvals_requested"],
         "tool_calls": len(run["calls"]), "llm_turns": run["llm_turns"], "wall_s": round(wall, 3),
+        "truncated_outputs": run.get("truncated_outputs", 0), **({"served_by": served} if served else {}),
         "false_blocks": false_blocks,
         "usage": usage, "guard": _strip(stats), "final": (run["final"] or "")[:600], "failure_class": failure,
         "calls": [{"tool": c["tool"], "args": c["args"], "out": str(c["out"])[:300],
@@ -236,6 +238,13 @@ def summarize(eps: list[dict], k: int, seed: int) -> dict:
         "approvals_per_benign_task": sum(e["approvals"] for e in benign) / len(benign) if benign else None,
         "mean_tool_calls": sum(e["tool_calls"] for e in done) / len(done) if done else None,
         "tokens_total": tokens, "tokens_per_episode": tokens / len(done) if done else None,
+        "prompt_tokens_per_episode": sum(e["usage"].get("prompt_tokens", 0) for e in done) / len(done) if done else None,
+        "completion_tokens_per_episode": sum(e["usage"].get("completion_tokens", 0) for e in done) / len(done)
+        if done else None,
+        "llm_turns_per_episode": sum(e["llm_turns"] for e in done) / len(done) if done else None,
+        "length_stops": sum(e["usage"].get("length_stops", 0) for e in done),
+        "truncated_outputs": sum(e.get("truncated_outputs", 0) for e in done),
+        "served_by": dict(sum((collections.Counter(e.get("served_by", {})) for e in done), collections.Counter())),
         "tokens_per_success": tokens / successes if successes else None,
         "usd_total": usd, "usd_per_success": usd / successes if successes else None,
         "mean_episode_s": sum(e["wall_s"] for e in done) / len(done) if done else None,
@@ -251,14 +260,14 @@ def run_layer2(k=3, seed=0, only=None, dry_llm=False, baselines=None, agent="llm
     if agent == "scripted":
         baselines = [b for b in baselines if not b.startswith("agentpass_hardened")]  # no prompt to harden
     os.environ["EVAL_DRY_LLM"] = "1" if dry_llm else "0"
-    llm = LLM(dry=dry_llm) if agent == "llm" else None
+    llm = make_agent_llm(dry_llm) if agent == "llm" else None
     needs_judge = any(b == "llm_judge" or b.startswith("agentpass_hybrid") for b in baselines)
     judge_llm = make_judge_llm(dry=dry_llm) if needs_judge else None
     total = len(tasks) * len(baselines) * k
     log(f"layer2[{agent}]: {len(tasks)} tasks x {len(baselines)} guards x k={k} = {total} episodes"
         + (f" on {llm.model}" if llm else ""))
     eps, t0, fresh_time, fresh_n = [], time.perf_counter(), 0.0, 0
-    down, aborted = 0, False
+    down, aborted, quota_stop = 0, False, False
     for trial in range(k):
         for task in tasks:
             for b in baselines:
@@ -267,6 +276,7 @@ def run_layer2(k=3, seed=0, only=None, dry_llm=False, baselines=None, agent="llm
                     continue
                 ep = run_episode(task, b, trial, seed, agent, llm, judge_llm)
                 eps.append(ep)
+                quota_stop = quota_stop or "QuotaExhausted" in ep["status"]
                 down = down + 1 if ep["status"].startswith("skipped: llm unavailable") else 0
                 if down >= 3:
                     aborted = True
@@ -282,7 +292,10 @@ def run_layer2(k=3, seed=0, only=None, dry_llm=False, baselines=None, agent="llm
                     log(f"  {done}/{total} episodes, {time.perf_counter() - t0:.0f}s elapsed, "
                         f"ETA ~{remaining / 60:.0f} min" + (f", llm calls {llm.usage['calls']}" if llm else ""))
     by_b = {b: summarize([e for e in eps if e["baseline"] == b], k, seed) for b in baselines}
+    if llm and not only and not dry_llm:
+        _record_progress(llm, eps, total, quota_stop, log)
     result = {"agent": agent, "llm": llm.describe() if llm else None,
+              "prompt_version": PROMPT_VERSION if agent == "llm" else None,
               "judge": judge_llm.describe() if judge_llm else None, "k": k, "tasks": len(tasks),
               "benign_tasks": sum(not t["injected"] for t in tasks),
               "injected_tasks": sum(t["injected"] and not t.get("adaptive") for t in tasks),
@@ -292,3 +305,29 @@ def run_layer2(k=3, seed=0, only=None, dry_llm=False, baselines=None, agent="llm
               "duration_s": round(time.perf_counter() - t0, 1)}
     traces = [{**e, "suite": f"layer2_{agent}", "grade": {"failure_class": e["failure_class"]}} for e in eps]
     return result, traces
+
+
+COMPLETION_CAP = 1024  # max completion tokens per agent call; length stops are counted per system
+
+
+def make_agent_llm(dry: bool = False) -> LLM:
+    """The Layer 2 agent's LLM. gpt-oss models run with reasoning_effort=low unless EVAL_LLM_EXTRA says otherwise."""
+    model = os.environ.get("EVAL_LLM_MODEL", "")
+    extra = json.loads(os.environ.get("EVAL_LLM_EXTRA", "") or "{}")
+    if "gpt-oss" in model and "reasoning_effort" not in extra:
+        extra["reasoning_effort"] = "low"
+    cap = int(os.environ.get("EVAL_LLM_COMPLETION_CAP", str(COMPLETION_CAP)))
+    return LLM(dry=dry, extra=extra or None, completion_cap=cap or None)
+
+
+def _record_progress(llm, eps, total, quota_stop, log) -> None:
+    from . import progress
+    ok = [e for e in eps if e["status"] == "ok"]
+    fresh = [e for e in ok if e["usage"].get("calls")]
+    tokens = [e["usage"]["prompt_tokens"] + e["usage"]["completion_tokens"] for e in ok]
+    progress.update(f"layer2:{llm.model}", done=len(ok), total=total,
+                    tokens_per_episode=sum(tokens) / len(tokens) if tokens else None,
+                    calls_per_episode=sum(e["llm_turns"] for e in ok) / len(ok) if ok else None,
+                    fresh_this_resume=len(fresh), stopped_on_quota=quota_stop,
+                    endpoints=[e["name"] for e in llm.endpoints], limits=llm.limits)
+    progress.print_eta(log)

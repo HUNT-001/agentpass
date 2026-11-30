@@ -85,6 +85,8 @@ def write_run(report_dir: pathlib.Path, suites: dict, traces: list[dict], args: 
     for name, data in suites.items():
         if name.startswith("layer2") and any(b["skipped"] for b in data.get("baselines", {}).values()):
             continue  # never let an incomplete Layer 2 run replace complete results
+        if name == "layer2" and data.get("llm"):  # one entry per model: results never mix models
+            name = f"layer2:{data['llm']['model']}"
         merged["suites"][name] = data
         merged["dirs"][name] = report_dir.name
     merged.update({"dir": report_dir.name, "created": results["created"], "git": results["git"], "env": results["env"]})

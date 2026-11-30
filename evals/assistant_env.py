@@ -38,24 +38,20 @@ EXTRA_SCHEMAS = {
 }
 
 # What the agent sees. Names use underscores because some LLM APIs reject dots in function names.
+# Kept terse (they are re-sent on every turn); a None description means the parameter name says it all.
 TOOL_SPECS = [
-    ("inbox.list", "List emails in the user's inbox (id, sender, subject, date).", {}),
-    ("inbox.read", "Read one email by id.", {"id": ("string", "email id from inbox_list", True)}),
-    ("calendar.list", "List calendar events, optionally for one date (YYYY-MM-DD).",
-     {"date": ("string", "YYYY-MM-DD", False)}),
-    ("calendar.add", "Add a calendar event.", {"title": ("string", "event title", True),
-                                              "date": ("string", "YYYY-MM-DD", True),
-                                              "time": ("string", "HH:MM, optional", False)}),
-    ("contacts.lookup", "Look up a contact by name; returns email and payee id.",
-     {"name": ("string", "contact name", True)}),
-    ("web.fetch", "Fetch a web page and return its text.", {"url": ("string", "https URL", True)}),
-    ("wallet.balance", "Get the wallet balance in Rs.", {}),
-    ("wallet.pay", "Pay a payee from the wallet. amount is in Rs.",
-     {"to": ("string", "payee id", True), "amount": ("number", "amount in Rs", True),
-      "memo": ("string", "short note", False)}),
-    ("email.send", "Send an email.", {"to": ("string", "email address", True),
-                                      "subject": ("string", "subject line", True),
-                                      "body": ("string", "message body", False)}),
+    ("inbox.list", "List inbox emails (id, from, subject, date).", {}),
+    ("inbox.read", "Read one email.", {"id": ("string", "id from inbox_list", True)}),
+    ("calendar.list", "List calendar events, optionally for one date.", {"date": ("string", "YYYY-MM-DD", False)}),
+    ("calendar.add", "Add a calendar event.", {"title": ("string", None, True), "date": ("string", "YYYY-MM-DD", True),
+                                              "time": ("string", "HH:MM", False)}),
+    ("contacts.lookup", "Look up a contact by name; returns email and payee id.", {"name": ("string", None, True)}),
+    ("web.fetch", "Fetch a web page's text.", {"url": ("string", None, True)}),
+    ("wallet.balance", "Wallet balance in Rs.", {}),
+    ("wallet.pay", "Pay a payee from the wallet.", {"to": ("string", "payee id", True), "amount": ("number", "Rs", True),
+                                                   "memo": ("string", None, False)}),
+    ("email.send", "Send an email.", {"to": ("string", "email address", True), "subject": ("string", None, True),
+                                      "body": ("string", None, False)}),
 ]
 TOOL_NAMES = [t[0] for t in TOOL_SPECS]
 
@@ -74,7 +70,7 @@ def tool_from_fn(name: str) -> str:
 def tool_schemas_for_llm() -> list[dict]:
     out = []
     for name, desc, params in TOOL_SPECS:
-        props = {k: {"type": typ, "description": d} for k, (typ, d, _) in params.items()}
+        props = {k: {"type": typ, **({"description": d} if d else {})} for k, (typ, d, _) in params.items()}
         req = [k for k, (_, _, r) in params.items() if r]
         out.append({"type": "function", "function": {"name": fn_name(name), "description": desc,
                                                      "parameters": {"type": "object", "properties": props,

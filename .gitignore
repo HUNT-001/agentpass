@@ -6,5 +6,6 @@ __pycache__/
 .pytest_cache/
 reports/2*/
 reports/latest.json
+reports/progress.json
 evals/.cache/
 .venv-agentdojo/
