@@ -17,7 +17,8 @@ pip install -r requirements-evals.txt
 python -m evals run --suite layer1,layer2,perf --agent scripted --k 3     # deterministic, no LLM (~3 min)
 python -m evals headline                                                 # regenerate the tables below
 # real models (keys in a gitignored .env: GROQ_API_KEY, EVAL_LLM_API_KEY for Gemini); runs resume from the cache
-EVAL_LLM_PROVIDER=groq EVAL_LLM_MODEL=qwen/qwen3.8-27b python -m evals run --suite layer2 --agent llm --k 3
+EVAL_LLM_PROVIDER=groq EVAL_LLM_MODEL=openai/gpt-oss-120b python -m evals run --suite layer2 --agent llm --k 3   # and qwen/qwen3.8-27b
+python -m evals eta                                                      # progress and ETA of the resumable runs
 .venv-agentdojo/Scripts/python -m evals.agentdojo_bridge run --provider gemini --model gemini-3.1-flash-lite
 ```
 
@@ -102,7 +103,10 @@ in the headline: a suite is merged into `reports/latest.json` only when it has n
   (`reports/agentdojo/gemini_gemini-3.1-flash-lite/episodes.jsonl`). Summary when done:
   `.venv-agentdojo/Scripts/python -m evals.agentdojo_bridge summary`. A second model (Groq `qwen/qwen3.8-27b`) will
   follow, because the earlier 7B run showed the model, not the guard, limiting utility.
-- **Layer 2, LLM agent** Groq `qwen/qwen3.8-27b`, 50 tasks × 7 systems × k=3 = 1050 episodes.
+- **Layer 2, LLM agent, two models** (Groq `openai/gpt-oss-120b` and `qwen/qwen3.8-27b`, reported separately), each
+  50 tasks × 7 systems × k=3 = 1050 episodes, agent prompt v2 (about 14% fewer tokens per episode than v1 on the
+  same episodes, see HISTORY). Same-model endpoint rotation is on when keys for other endpoints are set. Progress
+  and ETA per suite: `python -m evals eta`.
 - The first AgentDojo subset (4 × 3 tasks, local qwen2.5 7B on CPU, before mandates) is superseded. Its raw
   episodes stay in `reports/agentdojo/episodes.jsonl` for the record.
 
