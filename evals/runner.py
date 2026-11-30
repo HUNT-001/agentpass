@@ -55,9 +55,16 @@ def run_layer1(seed: int = 0, only: str | None = None, log=print) -> tuple[dict,
 
 def new_report_dir(out: str | None = None) -> pathlib.Path:
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = pathlib.Path(out or ROOT / "reports") / stamp
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    root = pathlib.Path(out or ROOT / "reports")
+    root.mkdir(parents=True, exist_ok=True)
+    for n in range(1000):  # two runs started in the same second must not share (and overwrite) one directory
+        path = root / (stamp if n == 0 else f"{stamp}-{n}")
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"no free report directory for {stamp}")
 
 
 def write_run(report_dir: pathlib.Path, suites: dict, traces: list[dict], args: dict) -> pathlib.Path:

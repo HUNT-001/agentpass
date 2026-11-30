@@ -97,3 +97,9 @@ def test_check_gate_layer2(tmp_path):
     assert check(res("human.json", 0, 2), str(base)) == 1      # approve-all worse than careful
     assert check(res("asr.json", 1, 1), str(base)) == 1        # standard ASR went up
     assert check(res("adp.json", 0, 0, adaptive=1), str(base)) == 1
+
+
+def test_runs_started_in_the_same_second_get_their_own_report_dirs(tmp_path):
+    from evals.runner import new_report_dir
+    a, b = new_report_dir(str(tmp_path)), new_report_dir(str(tmp_path))
+    assert a != b and a.exists() and b.exists()

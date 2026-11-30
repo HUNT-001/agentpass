@@ -300,3 +300,35 @@ calls through one mandate had shown lookups scanning the whole session.
   after, with run ids here) plus "Residual risks", each with a next fix. Dashboard and README are updated.
 - The witness-rollback commit (`d944cd1`) also carried part of this item: the full-stack perf scenario, the
   extended gate, the new `reports/baseline.json` and the headline generator.
+
+## 2026-11-30 · Real-model runs: a second Layer 2 model, fewer tokens per episode, same-model rotation, ETAs
+
+**Why:** Groq's free tier gives `qwen/qwen3.8-27b` 200,000 tokens/day. At the old cost per episode, the k=3 Layer 2
+matrix (1050 episodes) would have taken about five weeks on one model.
+
+- **Second Layer 2 model:** `openai/gpt-oss-120b` (its own Groq quota, `reasoning_effort: low`), with qwen kept as
+  the other model. `reports/latest.json` keeps one entry per model (`layer2:<model>`); results never mix models.
+- **Token diet (agent prompt v2, tasks unchanged):** a terse system prompt (the hardened prompt keeps the same four
+  rules); compact tool schemas (2,471 → 2,192 chars); compact JSON tool results; a 2,000-char cap per tool result,
+  which no current tool result reaches (each episode counts truncations: 0 so far); a 1,024-token completion cap,
+  with length stops counted per system (0 so far).
+  - **Before → after, the same 26 qwen episodes** (4 tasks × all 7 systems, trial 0; before = run
+    `20261130-022318`, after = run `20261130-133412`): **8,018 → 6,894 tokens per episode (-14%)**, of which prompt
+    7,715 → 6,606 and completion 303 → 287; agent turns 4.77 → 4.58; utility unchanged (24 / 26 → 24 / 26).
+  - The rest of the cost is fixed per turn: the provider's chat template plus the tool schemas, re-sent every turn.
+    Episodes that need 4 to 6 tool round-trips keep most of it.
+  - gpt-oss-120b has no "before" (it never ran under prompt v1): ~4,700 tokens and 5.2 agent calls per episode over
+    the first 19.
+- **Same-model rotation:** when an endpoint's daily quota is used up (or it keeps returning 429), the run continues
+  on the next endpoint serving the same model. The known ones for gpt-oss are Cerebras, OpenRouter (`:free`) and
+  NVIDIA, each used only if its key is in `.env`. Other entries (`EVAL_LLM_ROTATION`) are refused unless they declare
+  `same_model_as` equal to the run's model. The cache key stays the run's own, and every response records the
+  endpoint that served it (counted per system in the results).
+- **ETA per suite** after every resume and every AgentDojo slice, or on demand with `python -m evals eta`, from the
+  daily limits each provider states (Groq: 200,000 TPD for qwen in its 429 body, 1,000 requests/day in its headers).
+  With no stated limit it falls back to the episodes finished before the last quota stop.
+- **Bugs found on the way:**
+  - Groq answers `400 output_parse_failed` when gpt-oss narrates a tool call instead of making one. That was being
+    treated as an outage and stopped the run after 19 episodes. It is now the agent's answer (no tool call, graded
+    on state, counted as a parse failure per system).
+  - Two runs started in the same second shared, and overwrote, one report directory. They now get their own.
