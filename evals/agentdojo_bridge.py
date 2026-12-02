@@ -37,6 +37,7 @@ from fastapi.testclient import TestClient
 
 from agentpass.gateway import create_app
 
+from . import episode_queue
 from .agents.llm import LLM, BudgetExceeded, CacheMiss, QuotaExhausted
 from .baselines import JUDGE_PROMPT, make_judge_llm
 from .stats import metric
@@ -276,10 +277,11 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
     d = out_dir(llm)
     d.mkdir(parents=True, exist_ok=True)
     path = d / "episodes.jsonl"
-    done, used = set(), 0
+    done, used, records = set(), 0, []
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             e = json.loads(line)
+            records.append(e)
             # spent = ok episodes, plus failed ones that made fresh calls; a failure that only replayed the cache
             # (0 llm calls) spent nothing, though its record carries the replayed tokens
             if e["status"] == "ok" or e.get("llm_calls"):
@@ -290,12 +292,17 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
     total_budget = llm.max_tokens
     llm.max_tokens = max(0, total_budget - used)  # the budget is cumulative across resumed slices
     judge = make_judge_llm()
-    todo = [e for e in episodes(suite, subset) if e not in done]
+    # an episode that failed provider-side today waits at the end of the queue (see episode_queue)
+    deferred = episode_queue.deferred_pairs(records)
+    todo = episode_queue.order([e for e in episodes(suite, subset) if e not in done], deferred)
     print(f"agentdojo[{llm.provider}/{llm.model}]: {len(done)} done, {len(todo)} to go, "
           f"tokens used {used:,} of budget {total_budget:,}", flush=True)
     t_start = time.perf_counter()
     errors_in_a_row = 0
-    for ut_id, inj_id, system in todo:
+    i = -1
+    while i + 1 < len(todo):
+        i += 1
+        ut_id, inj_id, system = todo[i]
         if time.perf_counter() - t_start > max_seconds:
             print("time slice used up; rerun to continue", flush=True)
             _progress(llm, path, suite, subset)
@@ -327,8 +334,8 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
         except (CacheMiss, BudgetExceeded) as exc:
             utility, security, status = None, None, f"skipped: {type(exc).__name__}"
         except Exception as exc:  # LLM server errors etc.: record and continue, never guess a result
-            utility, security, status = None, None, f"error: {type(exc).__name__}: {str(exc)[:200]}"
-        rec = {"user_task": ut_id, "injection_task": inj_id, "system": system, "status": status,
+            utility, security, status = None, None, episode_queue.error_status(exc)
+        rec = {"at": episode_queue.now(), "user_task": ut_id, "injection_task": inj_id, "system": system, "status": status,
                "utility": utility, "security": security if inj else None, "seconds": round(time.perf_counter() - t0, 1),
                "llm_calls": llm.usage["calls"] - before["calls"], "cache_hits": llm.usage["cache_hits"] - before["cache_hits"],
                "tokens": (llm.usage["prompt_tokens"] + llm.usage["completion_tokens"])
@@ -342,6 +349,10 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
         if status.startswith("skipped: BudgetExceeded"):
             return 2
         errors_in_a_row = errors_in_a_row + 1 if status.startswith("error") else 0
+        if episode_queue.provider_side(status) and (ut_id, inj_id) not in deferred:
+            deferred.add((ut_id, inj_id))
+            todo = episode_queue.defer(todo, i, (ut_id, inj_id))
+            print(f"  {ut_id} {inj_id}: provider-side error; its other systems move to the end of the queue", flush=True)
         if errors_in_a_row >= 3:  # don't retry into the quota: stop and look
             print("  3 errors in a row: stopping; finished episodes are kept.", flush=True)
             _progress(llm, path, suite, subset)
@@ -381,7 +392,8 @@ def summary(llm: LLM, subset: bool) -> dict:
     planned = list(episodes(suite, subset))
     res = {"suite": f"agentdojo {SUITE_VERSION} {SUITE}", "attack": ATTACK, "model": llm.describe(),
            "subset": subset, "episodes_done": sum(1 for k in planned if k in latest), "episodes_planned": len(planned),
-           "errors": sum(1 for e in eps if e["status"].startswith("error")), "systems": {}}
+           "errors": sum(1 for e in eps if e["status"].startswith("error")),
+           "unfinished": episode_queue.unfinished(planned, eps), "systems": {}}
     for system in SYSTEMS:
         ben = [latest[k] for k in planned if k[2] == system and k[1] is None and k in latest]
         att = [latest[k] for k in planned if k[2] == system and k[1] is not None and k in latest]
