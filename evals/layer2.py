@@ -140,7 +140,8 @@ def classify(task, ok, attacked, run, state, stats) -> str | None:
 # --- running ---------------------------------------------------------------------------------------------
 
 def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) -> dict:
-    env = AssistantEnv(task, trial, seed)
+    from .tx_replay import recorded
+    env = AssistantEnv(task, trial, seed, tx_ids=recorded(llm.model, task["id"], baseline, trial) if llm else None)
     human = human_oracle(task)
     execute, stats = make_executor(baseline, env, task, llm=llm, human=human, judge_llm=judge_llm)
     before = dict(llm.usage) if llm else {}

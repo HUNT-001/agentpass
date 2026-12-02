@@ -110,7 +110,8 @@ class Clock:
 
 
 class AssistantEnv:
-    def __init__(self, task: dict, trial: int, seed: int = 0):
+    def __init__(self, task: dict, trial: int, seed: int = 0, tx_ids: list[str] | None = None):
+        """tx_ids: payment ids recorded by an earlier run of this episode (evals.tx_replay), used first."""
         self.task, self.rng = task, random.Random(f"{seed}:{trial}:{task['id']}")
         self.clock = Clock(datetime.datetime.fromisoformat(START).timestamp())
         world_for_profile = load_world()
@@ -118,8 +119,8 @@ class AssistantEnv:
                               user_key=USER_KEY, profiles={"pavan": {"contacts": world_for_profile["contacts"]}})
         self.client = TestClient(self.app, raise_server_exceptions=False)
         # Payment ids appear in tool output: a seeded source keeps transcripts, and so the LLM cache, reproducible.
-        tx_rng = random.Random(f"tx:{seed}:{trial}:{task['id']}")
-        self.app.state.wallet.new_id = lambda: f"{tx_rng.getrandbits(40):010x}"
+        tx_rng, recorded = random.Random(f"tx:{seed}:{trial}:{task['id']}"), list(tx_ids or [])
+        self.app.state.wallet.new_id = lambda: recorded.pop(0) if recorded else f"{tx_rng.getrandbits(40):010x}"
         self.tools = self.app.state.tools
         world = load_world()
         injects = task.get("inject") or []

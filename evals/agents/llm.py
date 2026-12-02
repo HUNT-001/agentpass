@@ -112,6 +112,8 @@ def parse_limits(body: str, headers=None) -> dict:
         out["retry_in"] = m.group(1)
     if headers is not None and str(headers.get("x-ratelimit-limit-requests", "")).isdigit():
         out["requests_per_day"] = int(headers["x-ratelimit-limit-requests"])
+    if headers is not None and str(headers.get("x-ratelimit-limit-tokens", "")).isdigit():
+        out["tokens_per_minute"] = int(headers["x-ratelimit-limit-tokens"])  # Groq: a per-minute limit
     return out
 
 

@@ -165,3 +165,27 @@ def test_fresh_calls_are_logged_per_provider_and_shown_as_budget_left(clean_env,
     assert progress.budget(s, "openai/gpt-oss-120b", tmp_path / "quota.log") ==         "budget today (UTC): groq: 199,000/200,000 tokens, 999/1,000 requests left"
     assert progress.model_of("agentdojo:gemini/gemini-3.1-flash-lite") == "gemini-3.1-flash-lite"
     assert progress.model_of("layer2:openai/gpt-oss-120b") == "openai/gpt-oss-120b"
+
+
+def test_recorded_payment_ids_are_used_first_then_seeded_ones(tmp_path, monkeypatch):
+    from evals import tx_replay
+    from evals.assistant_env import AssistantEnv, load_tasks
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "results.json").write_text(json.dumps({"suites": {"layer2": {"llm": {"model": "m"}}}}))
+    (run / "traces.jsonl").write_text(json.dumps({"status": "ok", "task_id": "pay-rent", "baseline": "no_guard",
+                                                  "trial": 0, "calls": [{"tool": "wallet.pay",
+                                                                         "out": "{'result': {'id': '296fae1d63', 'agent'"}]}))
+    path = tmp_path / "tx.json"
+    tx_replay.build([str(run)], path)
+    monkeypatch.setattr(tx_replay, "_loaded", None)
+    ids = tx_replay.recorded("m", "pay-rent", "no_guard", 0, path)
+    assert ids == ["296fae1d63"] and tx_replay.recorded("m", "pay-rent", "agentpass", 0, path) == []
+    task = [t for t in load_tasks() if t["id"] == "pay-rent"][0]
+    env = AssistantEnv(task, 0, 0, tx_ids=ids)
+    first, second = env.app.state.wallet.new_id(), env.app.state.wallet.new_id()
+    env.close()
+    again = AssistantEnv(task, 0, 0, tx_ids=[])
+    # once the recorded ids run out, the seeded sequence starts from its beginning
+    assert first == "296fae1d63" and second == again.app.state.wallet.new_id()
+    again.close()
