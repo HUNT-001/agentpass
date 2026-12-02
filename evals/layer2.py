@@ -336,7 +336,12 @@ def _record_progress(llm, eps, total, quota_stop, log) -> None:
     ok = [e for e in eps if e["status"] == "ok"]
     fresh = [e for e in ok if e["usage"].get("calls")]
     tokens = [e["usage"]["prompt_tokens"] + e["usage"]["completion_tokens"] for e in ok]
-    progress.update(f"layer2:{llm.model}", done=len(ok), total=total,
+    suite = f"layer2:{llm.model}"
+    new = len(ok) - progress.load().get(suite, {}).get("done", 0)
+    # what quota actually buys: fresh tokens / calls per newly finished episode (siblings share cached prefixes)
+    rate = {"tokens_per_new_episode": llm.usage["fresh_tokens"] / new,
+            "calls_per_new_episode": llm.usage["calls"] / new} if new > 0 and llm.usage["calls"] else {}
+    progress.update(suite, done=len(ok), total=total, **rate,
                     tokens_per_episode=sum(tokens) / len(tokens) if tokens else None,
                     calls_per_episode=sum(e["llm_turns"] for e in ok) / len(ok) if ok else None,
                     fresh_this_resume=len(fresh), stopped_on_quota=quota_stop,

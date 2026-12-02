@@ -192,7 +192,7 @@ class LLM:
         self.ollama_options = json.loads(os.environ.get("EVAL_LLM_OLLAMA_OPTIONS", "{}"))
         self.dry, self.temperature = dry, temperature
         self.usage = {"calls": 0, "cache_hits": 0, "prompt_tokens": 0, "completion_tokens": 0, "usd": 0.0,
-                      "latency_s": 0.0, "length_stops": 0, "parse_failures": 0}
+                      "latency_s": 0.0, "length_stops": 0, "parse_failures": 0, "fresh_tokens": 0}
         self.lock = threading.Lock()
         CACHE.mkdir(parents=True, exist_ok=True)
 
@@ -243,6 +243,7 @@ class LLM:
         _log_quota(ep, self.model, out["usage"], usd)
         with self.lock:
             self.usage["calls"] += 1
+            self.usage["fresh_tokens"] += out["usage"]["prompt_tokens"] + out["usage"]["completion_tokens"]
             self.usage["prompt_tokens"] += out["usage"]["prompt_tokens"]
             self.usage["completion_tokens"] += out["usage"]["completion_tokens"]
             self.usage["usd"] += usd

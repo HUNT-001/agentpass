@@ -214,3 +214,17 @@ def test_waits_for_the_per_minute_token_reset_instead_of_sending_a_doomed_reques
     assert 62 < wait < 64                                 # 300 tokens left < ~512 needed: wait for the reset
     assert a._tpm_wait(a.endpoints[0], [], []) == 0.0     # state consumed; the next response refreshes it
     assert llm_mod._seconds("1m2.5s") == 62.5 and llm_mod._seconds("120ms") == 0.12
+
+
+def test_eta_prefers_the_fresh_cost_of_new_episodes(tmp_path, monkeypatch):
+    monkeypatch.delenv("EVAL_LLM_TPD", raising=False)
+    monkeypatch.delenv("EVAL_LLM_RPD", raising=False)
+    path = tmp_path / "p.json"
+    progress.update("s", path=path, done=500, total=1000, tokens_per_episode=2700, calls_per_episode=3.7,
+                    tokens_per_new_episode=800, calls_per_new_episode=1.0, endpoints=["groq"],
+                    limits={"groq": {"tokens_per_day": 200000, "requests_per_day": 1000}})
+    line = progress.eta(progress.load(path)["s"])
+    assert "per new episode (fresh)" in line and "~250 episodes/day" in line  # 200k / 800, not 200k / 2700
+    progress.update("d", path=path, done=190, total=800, observed_per_day=175, stopped_on_quota=False,
+                    endpoints=["gemini"])
+    assert "observed 175 episodes on one day's quota" in progress.eta(progress.load(path)["d"])

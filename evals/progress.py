@@ -100,8 +100,11 @@ def eta(s: dict) -> str:
     head = f"{done}/{total} done, {left} left"
     if not left:
         return head + ": complete"
-    tpe, cpe = s.get("tokens_per_episode"), s.get("calls_per_episode")
-    head += (f", ~{tpe:,.0f} tokens and {cpe:.1f} LLM calls per episode" if tpe and cpe else "")
+    # prefer the measured fresh cost per newly finished episode (cached prefixes are free) over the full cost
+    tpe = s.get("tokens_per_new_episode") or s.get("tokens_per_episode")
+    cpe = s.get("calls_per_new_episode") or s.get("calls_per_episode")
+    unit = "new episode (fresh)" if s.get("tokens_per_new_episode") else "episode"
+    head += (f", ~{tpe:,.0f} tokens and {cpe:.2f} LLM calls per {unit}" if tpe and cpe else "")
     eps = s.get("endpoints") or list(s.get("limits", {}))
     rates = {e: _per_day(s.get("limits", {}).get(e, {}), tpe, cpe) for e in eps}
     known = {e: r for e, r in rates.items() if r}
@@ -110,6 +113,8 @@ def eta(s: dict) -> str:
         basis = ", ".join(f"{e} ~{r:.0f}/day" for e, r in known.items())
         unknown = [e for e in eps if e not in known]
         basis += f" (+ {', '.join(unknown)}: limit not stated yet)" if unknown else ""
+    elif s.get("observed_per_day"):  # episodes one full day of quota finished, kept across non-quota stops
+        per_day, basis = s["observed_per_day"], f"observed {s['observed_per_day']} episodes on one day's quota"
     elif s.get("stopped_on_quota") and s.get("fresh_this_resume"):
         per_day, basis = s["fresh_this_resume"], f"observed {s['fresh_this_resume']} episodes before today's quota"
     else:

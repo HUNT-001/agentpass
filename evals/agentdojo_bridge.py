@@ -362,6 +362,7 @@ def _progress(llm: LLM, path: pathlib.Path, suite, subset: bool, quota: bool = F
                     tokens_per_episode=sum(e["tokens"] for e in fresh) / len(fresh) if fresh else None,
                     calls_per_episode=sum(e["llm_calls"] for e in fresh) / len(fresh) if fresh else None,
                     fresh_this_resume=len(ok) - day_start, day_start_done=day_start, stopped_on_quota=quota,
+                    **({"observed_per_day": len(ok) - day_start} if quota and len(ok) > day_start else {}),
                     endpoints=[e["name"] for e in llm.endpoints], limits={**llm.limits, **(limits or {})})
     progress.print_eta()
 
