@@ -332,3 +332,56 @@ matrix (1050 episodes) would have taken about five weeks on one model.
     treated as an outage and stopped the run after 19 episodes. It is now the agent's answer (no tool call, graded
     on state, counted as a parse failure per system).
   - Two runs started in the same second shared, and overwrote, one report directory. They now get their own.
+
+## 2026-12-02 · Quota discipline, a cache bug that was re-spending quota, and the first full day on two models
+
+**New keys (NVIDIA, Mistral, OpenRouter), checked without spending quota** (each provider's own `GET /models` and
+key-info endpoints, no inference):
+
+| Provider | gpt-oss-120b | qwen3.8-27b | Used? |
+|---|---|---|---|
+| NVIDIA (30 models) | not served | not served | no: same-model rotation can't use it |
+| Mistral (51 models) | not served | not served | no |
+| OpenRouter | served, **paid** ($0.03 / $0.187 per 1M) | served, **paid** ($0.06 / $1.96 per 1M) | only if `EVAL_LLM_MAX_USD` > 0 (not set) |
+
+The free-tier OpenRouter key reports a $50 limit, $0 used. There are no `:free` variants of either model.
+
+**Quota rules built in:**
+- Candidate endpoints must list the model in their own `/models`; paid endpoints need a USD cap.
+- Every fresh call goes to `reports/quota.log` (UTC, endpoint, model, tokens, USD), and every ETA shows the budget
+  left today per endpoint.
+- Retries are down from 8 to 3, and AgentDojo stops after 3 errors in a row, as Layer 2 already did.
+- Calls are paced on Groq's per-minute token headers, so a request that would hit a 429 is never sent.
+- HTTP errors are recorded with their status and provider code.
+
+**Bug: random payment ids broke the LLM cache.** The wallet gave each payment a `uuid4` id, and the agent sees that
+id in the `wallet.pay` result, so every episode with a payment produced a different transcript on replay. The cache
+then missed, and each resume re-requested those turns (Nov 30's resume re-paid for them).
+- **Fix:** ids are seeded per episode (`MockWallet.new_id`; uuid4 stays the default outside evals). A test replays
+  every Layer 2 task twice and requires identical tool output.
+- **Recovery at zero quota:** the 88 broken cached episodes (64 gpt-oss, 24 qwen) replay with the ids their Nov 30
+  traces recorded (`evals.tx_replay`). All 221 recovered episodes grade exactly as on Nov 30 (0 differences). That
+  saved ~164k tokens, 58% of a gpt-oss quota day and 24% of qwen's.
+
+**Other bugs:**
+- Groq `400 tool_use_failed` (the model named a tool call wrongly) is now the agent's answer, like
+  `output_parse_failed`.
+- Per-minute 429s with fewer retries had stopped qwen at 83 episodes; header-based pacing fixed it, with 0 errors
+  after.
+
+**Measured today** (Groq, from headers and 429 bodies):
+- 200,000 tokens/day per model (rolling 24 h) and 1,000 requests/day for gpt-oss-120b, qwen3.8-27b and gpt-oss-20b.
+- Gemini returned 503 on every fresh call this evening; the run stopped after 3 in a row, at zero cost.
+
+| Run | Start of day → end | Fresh tokens | Fresh calls | Per new episode |
+|---|---|---|---|---|
+| Layer 2 gpt-oss-120b | 196 → 518 / 1050 | 261,793 | 318 | 813 tokens |
+| Layer 2 qwen3.8-27b | 26 → 187 / 1050 | 181,024 | 142 | 1,124 tokens |
+| Judge gpt-oss-20b | n/a | 8,512 | 33 | n/a |
+
+The cost per **new** episode is ~3-4x below the full per-episode token count, because systems share the same
+transcript until a guard decides differently, and that shared prefix replays from the cache. The ETA now uses this
+measured fresh rate: gpt-oss ~2.2 days, qwen ~4.9 days, AgentDojo ~3.5 days of Gemini quota.
+
+**Early signal, not final:** gpt-oss-120b output that Groq can't parse (55 parse failures so far) is concentrated in
+the hardened-prompt systems. This is to be reported per system once the run is complete.
