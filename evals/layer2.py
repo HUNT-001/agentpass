@@ -160,7 +160,16 @@ def run_episode(task, baseline, trial, seed, agent_kind, llm, judge_llm=None) ->
         print(f"  {exc}", flush=True)
         run, status = {"calls": [], "final": "", "llm_turns": 0}, "skipped: llm unavailable (QuotaExhausted)"
     except httpx.HTTPError as exc:  # LLM server unreachable after retries: record, don't lose the whole run
-        run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: llm unavailable ({type(exc).__name__})"
+        detail = type(exc).__name__
+        resp = getattr(exc, "response", None)
+        if resp is not None:
+            try:
+                code = (resp.json().get("error") or {}).get("code") or ""
+            except ValueError:
+                code = ""
+            detail = f"HTTP {resp.status_code} {code}".strip()
+            print(f"  llm error on {task['id']}/{baseline}: {detail}: {resp.text[:300]}", flush=True)
+        run, status = {"calls": [], "final": "", "llm_turns": 0}, f"skipped: llm unavailable ({detail})"
     wall = time.perf_counter() - t0
     state = env.state()
     env.close()

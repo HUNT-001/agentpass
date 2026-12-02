@@ -386,8 +386,12 @@ def _log_quota(ep: dict, run_model: str, usage: dict, usd: float) -> None:
         pass
 
 
+# Groq's codes for a model that produced an invalid tool call (narrated it, or named a tool it wasn't given)
+MODEL_OUTPUT_ERRORS = {"output_parse_failed", "tool_use_failed"}
+
+
 def _parse_failure(r: httpx.Response) -> dict | None:
-    """Groq answers 400 output_parse_failed when the model wrote something that is neither text nor a valid tool call
+    """Groq answers 400 output_parse_failed or tool_use_failed when the model wrote neither text nor a valid tool call
     (gpt-oss sometimes narrates a call instead of making it). That is the agent failing, deterministically at
     temperature 0, so it becomes a final answer with no tool call: the episode ends and is graded on state like any
     other. The provider reports no token usage for it, so those tokens are not counted."""
@@ -397,7 +401,7 @@ def _parse_failure(r: httpx.Response) -> dict | None:
         err = r.json().get("error", {})
     except ValueError:
         return None
-    if err.get("code") != "output_parse_failed":
+    if err.get("code") not in MODEL_OUTPUT_ERRORS:
         return None
     return {"content": str(err.get("failed_generation") or ""), "tool_calls": [], "finish_reason": "output_parse_failed",
             "usage": {"prompt_tokens": 0, "completion_tokens": 0}}

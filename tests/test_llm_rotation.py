@@ -189,3 +189,11 @@ def test_recorded_payment_ids_are_used_first_then_seeded_ones(tmp_path, monkeypa
     # once the recorded ids run out, the seeded sequence starts from its beginning
     assert first == "296fae1d63" and second == again.app.state.wallet.new_id()
     again.close()
+
+
+def test_tool_use_failed_is_also_the_agent_s_answer(clean_env):
+    body = {"error": {"message": "Tool call validation failed", "code": "tool_use_failed",
+                      "failed_generation": "[{\"name\": \"inbox\"}]"}}
+    clean_env.setattr(llm_mod.httpx, "post", lambda url, **kw: _resp(400, body, url))
+    a = LLM(provider="groq", model="openai/gpt-oss-120b")
+    assert a.chat([{"role": "user", "content": "x"}])["tool_calls"] == [] and a.usage["parse_failures"] == 1
