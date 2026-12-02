@@ -291,11 +291,26 @@ class LLM:
                 return True
         return False
 
+    def _tpm_wait(self, ep: dict, messages, tools) -> float:
+        """Seconds to wait so the next request fits the per-minute token budget the provider reported in its last
+        response (Groq counts max_tokens against it). A request that would be rejected is never sent."""
+        state = ep.get("_tpm")
+        if not state:
+            return 0.0
+        remaining, reset_at = state
+        need = len(json.dumps(messages, ensure_ascii=False)) // 3 + len(json.dumps(tools or [])) // 3 + \
+            (self.completion_cap or 1024)
+        if remaining >= need:
+            return 0.0
+        ep.pop("_tpm", None)  # refreshed by the next response
+        return max(0.0, reset_at - time.monotonic()) + 0.5
+
     def _call_endpoint(self, ep: dict, messages, tools, seed, attempts: int) -> dict:
         """Retries transport errors, 429 and 5xx. Honours Retry-After; otherwise exponential, capped at 60 s."""
         delay = 2.0
         for i in range(attempts):
             wait = self._last_call + self.min_interval - time.monotonic()  # client-side pacing (EVAL_LLM_RPM)
+            wait = max(wait, self._tpm_wait(ep, messages, tools))
             if wait > 0:
                 time.sleep(wait)
             self._last_call = time.monotonic()
@@ -354,6 +369,9 @@ class LLM:
         lim = parse_limits("", r.headers)
         if lim:
             self.limits.setdefault(ep["name"], {}).update(lim)
+        remaining, reset = r.headers.get("x-ratelimit-remaining-tokens"), r.headers.get("x-ratelimit-reset-tokens")
+        if remaining is not None and str(remaining).isdigit():
+            ep["_tpm"] = (int(remaining), time.monotonic() + _seconds(reset or "0s"))
         d = r.json()
         choice = d["choices"][0]
         msg = choice["message"]
@@ -370,6 +388,14 @@ class LLM:
         return {"content": msg.get("content") or "", "tool_calls": calls, "finish_reason": choice.get("finish_reason"),
                 "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0),
                           **({"cached_prompt_tokens": cached} if cached else {})}}
+
+
+def _seconds(text: str) -> float:
+    """Groq's reset format: '7.66s', '1m2.5s', '120ms'."""
+    total = 0.0
+    for num, unit in re.findall(r"([0-9.]+)(ms|h|m|s)", str(text)):
+        total += float(num) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600}[unit]
+    return total
 
 
 def _log_quota(ep: dict, run_model: str, usage: dict, usd: float) -> None:

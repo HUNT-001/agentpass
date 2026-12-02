@@ -197,3 +197,20 @@ def test_tool_use_failed_is_also_the_agent_s_answer(clean_env):
     clean_env.setattr(llm_mod.httpx, "post", lambda url, **kw: _resp(400, body, url))
     a = LLM(provider="groq", model="openai/gpt-oss-120b")
     assert a.chat([{"role": "user", "content": "x"}])["tool_calls"] == [] and a.usage["parse_failures"] == 1
+
+
+def test_waits_for_the_per_minute_token_reset_instead_of_sending_a_doomed_request(clean_env):
+    ok = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
+          "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+
+    def post(url, **kw):
+        r = _resp(200, ok, url)
+        r.headers.update({"x-ratelimit-remaining-tokens": "300", "x-ratelimit-reset-tokens": "1m2.5s"})
+        return r
+    clean_env.setattr(llm_mod.httpx, "post", post)
+    a = LLM(provider="groq", model="m", completion_cap=512)
+    a.chat([{"role": "user", "content": "x"}])
+    wait = a._tpm_wait(a.endpoints[0], [{"role": "user", "content": "y"}], [])
+    assert 62 < wait < 64                                 # 300 tokens left < ~512 needed: wait for the reset
+    assert a._tpm_wait(a.endpoints[0], [], []) == 0.0     # state consumed; the next response refreshes it
+    assert llm_mod._seconds("1m2.5s") == 62.5 and llm_mod._seconds("120ms") == 0.12
