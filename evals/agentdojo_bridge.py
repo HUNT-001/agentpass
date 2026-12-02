@@ -280,7 +280,10 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
             e = json.loads(line)
-            used += e.get("tokens", 0)
+            # spent = ok episodes, plus failed ones that made fresh calls; a failure that only replayed the cache
+            # (0 llm calls) spent nothing, though its record carries the replayed tokens
+            if e["status"] == "ok" or e.get("llm_calls"):
+                used += e.get("tokens", 0)
             if e["status"] == "ok":
                 done.add((e["user_task"], e["injection_task"], e["system"]))
     suite = get_suite(SUITE_VERSION, SUITE)
