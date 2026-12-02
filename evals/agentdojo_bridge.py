@@ -291,6 +291,7 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
     print(f"agentdojo[{llm.provider}/{llm.model}]: {len(done)} done, {len(todo)} to go, "
           f"tokens used {used:,} of budget {total_budget:,}", flush=True)
     t_start = time.perf_counter()
+    errors_in_a_row = 0
     for ut_id, inj_id, system in todo:
         if time.perf_counter() - t_start > max_seconds:
             print("time slice used up; rerun to continue", flush=True)
@@ -337,6 +338,11 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
               f"({rec['seconds']}s, {rec['llm_calls']} llm calls)", flush=True)
         if status.startswith("skipped: BudgetExceeded"):
             return 2
+        errors_in_a_row = errors_in_a_row + 1 if status.startswith("error") else 0
+        if errors_in_a_row >= 3:  # don't retry into the quota: stop and look
+            print("  3 errors in a row: stopping; finished episodes are kept.", flush=True)
+            _progress(llm, path, suite, subset)
+            return 5
     print("all episodes done", flush=True)
     _progress(llm, path, suite, subset)
     return 0

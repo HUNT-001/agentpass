@@ -9,9 +9,10 @@ from .store import Store
 
 
 class MockWallet:
-    def __init__(self, balance=Decimal("5000"), store: Store | None = None, clock=None):
+    def __init__(self, balance=Decimal("5000"), store: Store | None = None, clock=None, new_id=None):
         self.store = store or Store()
         self.clock = clock or time.time
+        self.new_id = new_id or (lambda: uuid.uuid4().hex[:10])  # evals inject a seeded one for reproducibility
         if self.store.get_meta("wallet_balance") is None:
             self.store.set_meta("wallet_balance", str(Decimal(str(balance)).quantize(Decimal("0.01"))))
 
@@ -40,7 +41,7 @@ class MockWallet:
                 raise ValueError("insufficient funds")
             after = balance - amount
             seq = db.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM ledger").fetchone()[0]
-            tx = {"id": uuid.uuid4().hex[:10], "agent": agent, "to": to, "amount": amount, "memo": memo,
+            tx = {"id": self.new_id(), "agent": agent, "to": to, "amount": amount, "memo": memo,
                   "date": self.today(), "balance_after": after}
             db.execute("INSERT INTO ledger VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                        (tx["id"], seq, agent, to, str(amount), memo, tx["date"], self.clock(), str(after)))

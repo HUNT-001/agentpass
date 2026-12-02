@@ -7,6 +7,9 @@ EVAL_LLM_TPD / EVAL_LLM_RPD override them). The ETA is remaining episodes / epis
 is the sum over endpoints of min(tokens_per_day / tokens_per_episode, requests_per_day / calls_per_episode). With no
 stated limit, the ETA falls back to the episodes this resume finished before the quota stopped it.
 
+Every printout also shows each endpoint's budget left today: the provider's stated daily limit minus what
+reports/quota.log recorded since 00:00 UTC (Groq's window is rolling 24 h, so for Groq this is an approximation).
+
   python -m evals eta
 """
 import datetime
@@ -15,6 +18,53 @@ import os
 import pathlib
 
 PATH = pathlib.Path(__file__).resolve().parent.parent / "reports" / "progress.json"
+QUOTA_LOG = PATH.parent / "quota.log"
+
+
+def quota_today(log: pathlib.Path = QUOTA_LOG, day: str | None = None) -> dict:
+    """{(endpoint, run model): {"tokens", "requests", "usd"}} for one UTC day (default today)."""
+    day = day or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    out: dict = {}
+    try:
+        lines = log.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        f = line.split("\t")
+        if len(f) < 7 or not f[0].startswith(day):
+            continue
+        u = out.setdefault((f[1], f[2]), {"tokens": 0, "requests": 0, "usd": 0.0})
+        u["tokens"] += int(f[4]) + int(f[5])
+        u["requests"] += 1
+        u["usd"] += float(f[6])
+    return out
+
+
+def model_of(suite: str) -> str:
+    """'layer2:<model>' -> model; 'agentdojo:<provider>/<model>[:subset]' -> model."""
+    rest = suite.split(":", 1)[1] if ":" in suite else suite
+    if suite.startswith("agentdojo:"):
+        rest = rest.split("/", 1)[1] if "/" in rest else rest
+        rest = rest.removesuffix(":subset")
+    return rest
+
+
+def budget(s: dict, model: str, log: pathlib.Path = QUOTA_LOG) -> str:
+    used = quota_today(log)
+    parts = []
+    for ep in s.get("endpoints") or []:
+        u = used.get((ep, model), {"tokens": 0, "requests": 0, "usd": 0.0})
+        lim = s.get("limits", {}).get(ep, {})
+        bits = []
+        if lim.get("tokens_per_day"):
+            bits.append(f"{max(0, lim['tokens_per_day'] - u['tokens']):,}/{lim['tokens_per_day']:,} tokens")
+        if lim.get("requests_per_day"):
+            bits.append(f"{max(0, lim['requests_per_day'] - u['requests']):,}/{lim['requests_per_day']:,} requests")
+        if u["usd"]:
+            bits.append(f"${u['usd']:.2f} spent")
+        parts.append(f"{ep}: " + (", ".join(bits) + " left" if bits else
+                                  f"{u['tokens']:,} tokens / {u['requests']} requests used (limit not stated)"))
+    return "budget today (UTC): " + "; ".join(parts) if parts else ""
 
 
 def load(path: pathlib.Path = PATH) -> dict:
@@ -69,9 +119,12 @@ def eta(s: dict) -> str:
     return f"{head}; ~{per_day:.0f} episodes/day ({basis}) -> ETA ~{days:.1f} days ({when})"
 
 
-def print_eta(log=print, path: pathlib.Path = PATH) -> None:
+def print_eta(log=print, path: pathlib.Path = PATH, quota: pathlib.Path = QUOTA_LOG) -> None:
     data = load(path)
     if data:
         log("ETA per suite:")
     for suite, s in sorted(data.items()):
         log(f"  {suite}: {eta(s)}")
+        b = budget(s, model_of(suite), quota)
+        if b:
+            log(f"      {b}")

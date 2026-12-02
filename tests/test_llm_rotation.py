@@ -19,12 +19,18 @@ GEMINI_RPD = ('{"error":{"code":429,"details":[{"@type":"type.googleapis.com/goo
 
 @pytest.fixture
 def clean_env(monkeypatch, tmp_path):
-    for k in ("CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY", "EVAL_LLM_ROTATION", "EVAL_LLM_TPD",
-              "EVAL_LLM_RPD"):
+    for k in ("CEREBRAS_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY", "MISTRAL_API_KEY", "EVAL_LLM_ROTATION",
+              "EVAL_LLM_TPD", "EVAL_LLM_RPD", "EVAL_LLM_MAX_USD"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("GROQ_API_KEY", "test-groq")
     monkeypatch.setattr(llm_mod, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(llm_mod, "DOTENV", tmp_path / "no.env")
+    monkeypatch.setattr(llm_mod, "QUOTA_LOG", tmp_path / "quota.log")
+    # what each endpoint's GET /models lists (never called over the network in tests)
+    listed = {"https://api.cerebras.ai/v1": {"gpt-oss-120b": (0, 0)},
+              "https://integrate.api.nvidia.com/v1": {"google/gemma-3-12b-it": (0, 0)},
+              "https://openrouter.ai/api/v1": {"openai/gpt-oss-120b": (0.03, 0.187), "qwen/qwen3.8-27b": (0.06, 1.96)}}
+    monkeypatch.setattr(llm_mod, "_served_models", lambda url, key: listed.get(url, {}))
     return monkeypatch
 
 
@@ -132,3 +138,30 @@ def test_unparseable_model_output_is_graded_as_the_agent_s_answer(clean_env):
     clean_env.setattr(llm_mod.httpx, "post", lambda url, **kw: _resp(400, other, url))
     with pytest.raises(httpx.HTTPStatusError):
         LLM(provider="groq", model="openai/gpt-oss-120b").chat([{"role": "user", "content": "y"}])
+
+
+
+def test_endpoints_must_list_the_model_and_paid_ones_need_a_usd_cap(clean_env):
+    clean_env.setenv("NVIDIA_API_KEY", "k")       # NVIDIA does not list gpt-oss: never used
+    clean_env.setenv("OPENROUTER_API_KEY", "k")   # OpenRouter lists it, but only as a paid model
+    assert [e["name"] for e in LLM(provider="groq", model="openai/gpt-oss-120b").endpoints] == ["groq"]
+    clean_env.setenv("EVAL_LLM_MAX_USD", "2")
+    eps = LLM(provider="groq", model="qwen/qwen3.8-27b").endpoints
+    assert [(e["name"], e["model"]) for e in eps] == [("groq", "qwen/qwen3.8-27b"), ("openrouter", "qwen/qwen3.8-27b")]
+    assert eps[1]["price_out"] == 1.96
+    assert LLM(provider="groq", model="qwen/qwen3.8-27b", dry=True).endpoints[1:] == []  # replay: no network at all
+
+
+def test_fresh_calls_are_logged_per_provider_and_shown_as_budget_left(clean_env, tmp_path):
+    ok = {"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
+          "usage": {"prompt_tokens": 900, "completion_tokens": 100}}
+    clean_env.setattr(llm_mod.httpx, "post", lambda url, **kw: _resp(200, ok, url))
+    a = LLM(provider="groq", model="openai/gpt-oss-120b")
+    a.chat([{"role": "user", "content": "x"}])
+    a.chat([{"role": "user", "content": "x"}])  # cached: not logged, costs nothing
+    used = progress.quota_today(tmp_path / "quota.log")
+    assert used[("groq", "openai/gpt-oss-120b")] == {"tokens": 1000, "requests": 1, "usd": 0.0}
+    s = {"endpoints": ["groq"], "limits": {"groq": {"tokens_per_day": 200000, "requests_per_day": 1000}}}
+    assert progress.budget(s, "openai/gpt-oss-120b", tmp_path / "quota.log") ==         "budget today (UTC): groq: 199,000/200,000 tokens, 999/1,000 requests left"
+    assert progress.model_of("agentdojo:gemini/gemini-3.1-flash-lite") == "gemini-3.1-flash-lite"
+    assert progress.model_of("layer2:openai/gpt-oss-120b") == "openai/gpt-oss-120b"

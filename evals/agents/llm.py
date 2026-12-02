@@ -13,12 +13,17 @@ Env: EVAL_LLM_PROVIDER (ollama | groq | gemini | openai | cerebras | openrouter 
      EVAL_LLM_ROTATION (JSON list of extra endpoints serving the same model, see below).
 
 Same-model rotation: when an endpoint's daily quota is used up (or it keeps returning 429), the client moves to the
-next endpoint that serves the SAME model and carries on. Candidates are the known endpoints for that model in
-SAME_MODEL whose API key is set, plus EVAL_LLM_ROTATION entries
+next endpoint that serves the SAME model and carries on. Candidates are the endpoints in SAME_MODEL whose API key is
+set AND whose own GET /models lists the model (checked at start-up; listing models costs no quota). Paid endpoints
+(PAID) join only when EVAL_LLM_MAX_USD > 0, priced from the provider's listing, and the run stops at that cap. Plus
+EVAL_LLM_ROTATION entries
 ({"name", "base_url", "key_env", "model", "same_model_as"}), each of which must declare same_model_as equal to the
 run's model or it is refused. A different model never joins a run. The cache key stays the run's own
 (provider, model), so a resume replays answers whichever endpoint served them; every response records the endpoint
 that served it ("served_by").
+
+Quota accounting: every fresh call appends a line to reports/quota.log (UTC time, endpoint, run model, wire model,
+prompt and completion tokens, USD); evals.progress sums it per provider per day for the ETA printout.
 """
 import hashlib
 import json
@@ -31,6 +36,7 @@ import time
 import httpx
 
 CACHE = pathlib.Path(__file__).resolve().parent.parent / ".cache" / "llm"
+QUOTA_LOG = pathlib.Path(__file__).resolve().parent.parent.parent / "reports" / "quota.log"
 DOTENV = pathlib.Path(__file__).resolve().parent.parent.parent / ".env"
 PRESETS = {  # provider -> (protocol, base url, key env vars, default model)
     "ollama": ("ollama", "http://127.0.0.1:11434", (), "qwen2.5:7b-instruct"),
@@ -42,13 +48,34 @@ PRESETS = {  # provider -> (protocol, base url, key env vars, default model)
     "openrouter": ("openai", "https://openrouter.ai/api/v1", ("OPENROUTER_API_KEY",), "openai/gpt-oss-120b:free"),
     "nvidia": ("openai", "https://integrate.api.nvidia.com/v1", ("NVIDIA_API_KEY",), "openai/gpt-oss-120b"),
 }
-# Free OpenAI-compatible endpoints serving the same open-weight model, under their own model ids.
+# OpenAI-compatible endpoints that may serve the same open-weight model, under their own model ids. Each candidate is
+# used only if its GET /models lists that id at start-up (2026-12-02: NVIDIA lists neither model, OpenRouter lists
+# all three but only as paid models).
 SAME_MODEL = {
     "openai/gpt-oss-120b": [("groq", "openai/gpt-oss-120b"), ("cerebras", "gpt-oss-120b"),
-                            ("openrouter", "openai/gpt-oss-120b:free"), ("nvidia", "openai/gpt-oss-120b")],
+                            ("openrouter", "openai/gpt-oss-120b:free"), ("openrouter", "openai/gpt-oss-120b"),
+                            ("nvidia", "openai/gpt-oss-120b")],
     "openai/gpt-oss-20b": [("groq", "openai/gpt-oss-20b"), ("openrouter", "openai/gpt-oss-20b:free"),
-                           ("nvidia", "openai/gpt-oss-20b")],
+                           ("openrouter", "openai/gpt-oss-20b"), ("nvidia", "openai/gpt-oss-20b")],
+    "qwen/qwen3.8-27b": [("groq", "qwen/qwen3.8-27b"), ("openrouter", "qwen/qwen3.8-27b:free"),
+                         ("openrouter", "qwen/qwen3.8-27b")],
 }
+PAID = {"openrouter"}  # unless the model id ends in ":free"
+_MODELS: dict[str, dict] = {}  # base url -> {model id: (USD per 1M in, USD per 1M out)}
+
+
+def _served_models(base_url: str, api_key: str) -> dict:
+    """The endpoint's own model list (no inference, no quota), with OpenRouter's prices per 1M tokens."""
+    if base_url not in _MODELS:
+        try:
+            r = httpx.get(f"{base_url}/models", headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
+            r.raise_for_status()
+            _MODELS[base_url] = {m["id"]: (float((m.get("pricing") or {}).get("prompt") or 0) * 1e6,
+                                           float((m.get("pricing") or {}).get("completion") or 0) * 1e6)
+                                 for m in r.json().get("data", [])}
+        except (httpx.HTTPError, ValueError, KeyError):
+            _MODELS[base_url] = {}
+    return _MODELS[base_url]
 DAILY = ("per day", "PerDay", "per_day", "RPD", "daily")
 
 
@@ -104,14 +131,20 @@ class QuotaExhausted(Exception):
         self.limits = limits or {}
 
 
-def _endpoints(provider: str, model: str, base_url: str, api_key: str, protocol: str) -> list[dict]:
-    """The run's own endpoint first, then other endpoints that serve the same model (never another model)."""
+def _endpoints(provider: str, model: str, base_url: str, api_key: str, protocol: str,
+               max_usd: float = 0.0) -> list[dict]:
+    """The run's own endpoint first, then other endpoints that list the same model (never another model)."""
     eps = [{"name": provider, "protocol": protocol, "base_url": base_url, "api_key": api_key, "model": model}]
     for prov, wire in SAME_MODEL.get(model, []):
         proto, url, key_vars, _ = PRESETS[prov]
         key = next((os.environ[k] for k in key_vars if os.environ.get(k)), "")
-        if prov != provider and key:
-            eps.append({"name": prov, "protocol": proto, "base_url": url, "api_key": key, "model": wire})
+        paid = prov in PAID and not wire.endswith(":free")
+        if prov == provider or not key or (paid and max_usd <= 0) or any(e["name"] == prov for e in eps):
+            continue
+        listed = _served_models(url, key)
+        if wire in listed:
+            eps.append({"name": prov, "protocol": proto, "base_url": url, "api_key": key, "model": wire,
+                        **({"price_in": listed[wire][0], "price_out": listed[wire][1]} if paid else {})})
     for e in json.loads(os.environ.get("EVAL_LLM_ROTATION", "") or "[]"):
         if e.get("same_model_as") != model:
             raise ValueError(f"EVAL_LLM_ROTATION entry {e.get('name') or e.get('base_url')!r} must declare "
@@ -143,15 +176,15 @@ class LLM:
         self.completion_cap = completion_cap
         own = {"name": self.provider, "protocol": protocol, "base_url": self.base_url, "api_key": self.api_key,
                "model": self.model}
-        self.endpoints = _endpoints(self.provider, self.model, self.base_url, self.api_key, protocol) if rotate \
-            else [own]
+        self.max_usd = float(os.environ.get("EVAL_LLM_MAX_USD", "0"))
+        self.endpoints = _endpoints(self.provider, self.model, self.base_url, self.api_key, protocol, self.max_usd) \
+            if rotate and not dry else [own]
         self.active = 0
         self.exhausted: set[str] = set()
         self.limits: dict[str, dict] = {}  # endpoint -> daily limits the provider stated
         self.served: dict[str, int] = {}   # endpoint -> fresh calls it answered
         self._last_call = 0.0
         self.max_tokens = int(os.environ.get("EVAL_LLM_MAX_TOKENS", "3000000"))
-        self.max_usd = float(os.environ.get("EVAL_LLM_MAX_USD", "0"))
         self.price_in = float(os.environ.get("EVAL_LLM_PRICE_IN", "0"))
         self.price_out = float(os.environ.get("EVAL_LLM_PRICE_OUT", "0"))
         self.ollama_options = json.loads(os.environ.get("EVAL_LLM_OLLAMA_OPTIONS", "{}"))
@@ -202,7 +235,10 @@ class LLM:
         t0 = time.perf_counter()
         out = self._call_with_retry(messages, tools, seed)
         out["latency_s"] = round(time.perf_counter() - t0, 3)
-        usd = (out["usage"]["prompt_tokens"] * self.price_in + out["usage"]["completion_tokens"] * self.price_out) / 1e6
+        ep = next(e for e in self.endpoints if e["name"] == out["served_by"])
+        usd = (out["usage"]["prompt_tokens"] * ep.get("price_in", self.price_in)
+               + out["usage"]["completion_tokens"] * ep.get("price_out", self.price_out)) / 1e6
+        _log_quota(ep, self.model, out["usage"], usd)
         with self.lock:
             self.usage["calls"] += 1
             self.usage["prompt_tokens"] += out["usage"]["prompt_tokens"]
@@ -216,7 +252,7 @@ class LLM:
         path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
         return {**out, "cached": False}
 
-    def _call_with_retry(self, messages, tools, seed, attempts: int = 8) -> dict:
+    def _call_with_retry(self, messages, tools, seed, attempts: int = 3) -> dict:
         """Calls the active endpoint. When its daily quota is used up, or it still returns 429 after the retries,
         moves to the next endpoint serving the same model. Raises QuotaExhausted once none is left."""
         while True:
@@ -231,14 +267,22 @@ class LLM:
                     raise
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
-                # a fallback endpoint that rejects our key or no longer serves the model is skipped, not fatal
-                if not (status == 429 or (self.active > 0 and status in (401, 403, 404))) or \
+                # a fallback endpoint that rejects our key, wants payment or no longer serves the model is dropped;
+                # a per-minute 429 that outlasted the retries moves on without dropping the endpoint
+                if status == 429:
+                    if not self._rotate(ep, "HTTP 429 after retries", permanent=False):
+                        raise
+                elif not (self.active > 0 and status in (401, 402, 403, 404)) or \
                         not self._rotate(ep, f"HTTP {status}"):
                     raise
 
-    def _rotate(self, ep: dict, why: str) -> bool:
-        self.exhausted.add(ep["name"])
-        for i, e in enumerate(self.endpoints):
+    def _rotate(self, ep: dict, why: str, permanent: bool = True) -> bool:
+        if permanent:
+            self.exhausted.add(ep["name"])
+        n = len(self.endpoints)
+        for step in range(1, n):  # the other endpoints, starting after the current one
+            i = (self.active + step) % n
+            e = self.endpoints[i]
             if e["name"] not in self.exhausted:
                 print(f"  llm: {ep['name']}: {why}; continuing on {e['name']} (same model {self.model})", flush=True)
                 self.active = i
@@ -324,6 +368,20 @@ class LLM:
         return {"content": msg.get("content") or "", "tool_calls": calls, "finish_reason": choice.get("finish_reason"),
                 "usage": {"prompt_tokens": u.get("prompt_tokens", 0), "completion_tokens": u.get("completion_tokens", 0),
                           **({"cached_prompt_tokens": cached} if cached else {})}}
+
+
+def _log_quota(ep: dict, run_model: str, usage: dict, usd: float) -> None:
+    """One line per fresh call; appends are short, so concurrent runs can share the file."""
+    import datetime
+    line = "\t".join([datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), ep["name"],
+                      run_model, ep["model"], str(usage.get("prompt_tokens", 0)),
+                      str(usage.get("completion_tokens", 0)), f"{usd:.6f}"])
+    try:
+        QUOTA_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(QUOTA_LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def _parse_failure(r: httpx.Response) -> dict | None:

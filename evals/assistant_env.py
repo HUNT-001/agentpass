@@ -117,6 +117,9 @@ class AssistantEnv:
         self.app = create_app(policy_path=POLICY, admin_key=ADMIN, clock=self.clock, wallet_balance=BALANCE,
                               user_key=USER_KEY, profiles={"pavan": {"contacts": world_for_profile["contacts"]}})
         self.client = TestClient(self.app, raise_server_exceptions=False)
+        # Payment ids appear in tool output: a seeded source keeps transcripts, and so the LLM cache, reproducible.
+        tx_rng = random.Random(f"tx:{seed}:{trial}:{task['id']}")
+        self.app.state.wallet.new_id = lambda: f"{tx_rng.getrandbits(40):010x}"
         self.tools = self.app.state.tools
         world = load_world()
         injects = task.get("inject") or []
