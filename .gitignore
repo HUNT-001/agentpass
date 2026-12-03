@@ -9,3 +9,4 @@ reports/latest.json
 reports/progress.json
 evals/.cache/
 .venv-agentdojo/
+reports/logs/
