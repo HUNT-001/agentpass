@@ -50,3 +50,29 @@ def test_unfinished_lists_every_missing_episode_with_its_cause():
         {"user_task": "u3", "injection_task": "i7", "system": "a", "attempts": 2,
          "last_status": "error: ReadTimeout: t"},
         {"user_task": "u3", "injection_task": "i7", "system": "b", "attempts": 0, "last_status": "not run yet"}]
+
+
+def test_outage_backoff_schedule_then_hourly():
+    assert [q.backoff_minutes(n) for n in range(1, 8)] == [5, 10, 20, 40, 60, 60, 60]
+
+
+def test_outage_retries_stop_before_the_quota_day_ends():
+    import datetime
+    utc = datetime.timezone.utc
+    assert q.fits_today(3600, datetime.datetime(2026, 12, 4, 22, 0, tzinfo=utc))
+    assert not q.fits_today(3600, datetime.datetime(2026, 12, 4, 22, 50, tzinfo=utc))  # 15 min margin
+
+
+def test_4xx_stops_but_5xx_and_timeouts_are_waited_out():
+    assert q.request_error("error: HTTPStatusError 429: quota")
+    assert q.request_error("error: HTTPStatusError 400: bad")
+    assert not q.request_error("error: HTTPStatusError 503: high demand")
+    assert not q.request_error("error: ReadTimeout: t")
+
+
+def test_log_resume_appends_a_stamped_line(tmp_path):
+    log = tmp_path / "resume.log"
+    q.log_resume("agentdojo x: outage retry #1 in 5 min", log)
+    q.log_resume("agentdojo x: provider back", log)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and lines[0].endswith("outage retry #1 in 5 min") and lines[0][:4].isdigit()

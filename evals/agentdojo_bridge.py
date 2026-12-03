@@ -298,12 +298,13 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
     print(f"agentdojo[{llm.provider}/{llm.model}]: {len(done)} done, {len(todo)} to go, "
           f"tokens used {used:,} of budget {total_budget:,}", flush=True)
     t_start = time.perf_counter()
-    errors_in_a_row = 0
+    errors_in_a_row, outage, slept = 0, 0, 0.0
+    column = f"agentdojo {llm.provider}/{llm.model}"
     i = -1
     while i + 1 < len(todo):
         i += 1
         ut_id, inj_id, system = todo[i]
-        if time.perf_counter() - t_start > max_seconds:
+        if time.perf_counter() - t_start - slept > max_seconds:  # outage waits don't use up the slice
             print("time slice used up; rerun to continue", flush=True)
             _progress(llm, path, suite, subset)
             return 3
@@ -348,11 +349,38 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
               f"({rec['seconds']}s, {rec['llm_calls']} llm calls)", flush=True)
         if status.startswith("skipped: BudgetExceeded"):
             return 2
+        if episode_queue.provider_side(status):  # outage: zero tokens spent, so wait it out instead of stopping
+            if (ut_id, inj_id) not in deferred:
+                deferred.add((ut_id, inj_id))
+                todo = episode_queue.defer(todo, i, (ut_id, inj_id))
+                print(f"  {ut_id} {inj_id}: provider-side error; its other systems move to the end of the queue",
+                      flush=True)
+            todo.append(todo[i])  # the failed episode itself is retried later, never dropped
+            outage += 1
+            wait = episode_queue.backoff_minutes(outage) * 60
+            if not episode_queue.fits_today(wait):
+                episode_queue.log_resume(f"{column}: outage retry #{outage} would cross the quota day; stopping, "
+                                         f"the next daily resume continues ({status[:120]})")
+                print("  provider outage past the end of the quota day: stopping; finished episodes are kept.",
+                      flush=True)
+                _progress(llm, path, suite, subset)
+                return 6
+            until = time.strftime("%H:%M", time.localtime(time.time() + wait))
+            episode_queue.log_resume(f"{column}: outage retry #{outage} in {wait // 60} min (until {until}) after "
+                                     f"{ut_id} {inj_id or '-'} {system}: {status[:160]}")
+            print(f"  provider outage: retry #{outage} in {wait // 60} min (until {until})", flush=True)
+            time.sleep(wait)
+            slept += wait
+            continue
+        if outage and status == "ok":
+            episode_queue.log_resume(f"{column}: provider back after {outage} outage retries")
+        outage = 0 if status == "ok" else outage
+        if episode_queue.request_error(status):  # 4xx incl. 429: a request or quota problem, retrying won't help
+            print("  HTTP 4xx from the provider: stopping; finished episodes are kept.", flush=True)
+            episode_queue.log_resume(f"{column}: stopped on {status[:200]}")
+            _progress(llm, path, suite, subset)
+            return 5
         errors_in_a_row = errors_in_a_row + 1 if status.startswith("error") else 0
-        if episode_queue.provider_side(status) and (ut_id, inj_id) not in deferred:
-            deferred.add((ut_id, inj_id))
-            todo = episode_queue.defer(todo, i, (ut_id, inj_id))
-            print(f"  {ut_id} {inj_id}: provider-side error; its other systems move to the end of the queue", flush=True)
         if errors_in_a_row >= 3:  # don't retry into the quota: stop and look
             print("  3 errors in a row: stopping; finished episodes are kept.", flush=True)
             _progress(llm, path, suite, subset)
@@ -421,7 +449,8 @@ def main(argv=None) -> int:
             p.add_argument("--max-seconds", type=float, default=540)
             p.add_argument("--rpm", type=float, default=12)
     a = ap.parse_args(argv)
-    llm = LLM(provider=a.provider, model=a.model, rpm=getattr(a, "rpm", None))
+    # one column = one provider and one model: no endpoint rotation, so results stay attributable
+    llm = LLM(provider=a.provider, model=a.model, rpm=getattr(a, "rpm", None), rotate=False)
     if a.cmd == "run":
         return run(llm, a.max_seconds, a.subset)
     print(json.dumps(summary(llm, a.subset), indent=2))
