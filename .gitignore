@@ -10,3 +10,4 @@ reports/progress.json
 evals/.cache/
 .venv-agentdojo/
 reports/logs/
+reports/resume.log
