@@ -16,11 +16,12 @@ the agent says it did.
 pip install -r requirements-evals.txt
 python -m evals run --suite layer1,layer2,perf --agent scripted --k 3     # deterministic, no LLM (~3 min)
 python -m evals headline                                                 # regenerate the tables below
-# real models (keys in a gitignored .env: GROQ_API_KEY, EVAL_LLM_API_KEY for Gemini); rerun daily, each run
+# real models (keys in a gitignored .env: GROQ_API_KEY, EVAL_LLM_API_KEY for Gemini, NVIDIA_API_KEY); rerun daily, each run
 # resumes from the cache and stops on the provider's daily quota
 bash scripts/run_layer2_gpt-oss-120b.sh                                  # Layer 2, gpt-oss-120b, k=3, 7 systems
 bash scripts/run_layer2_qwen.sh                                          # Layer 2, qwen3.8-27b, same settings
 bash scripts/run_agentdojo.sh                    # AgentDojo banking, 800 episodes, 8.5M-token budget (.venv-agentdojo)
+bash scripts/run_agentdojo_nim.sh                # same suite, second column: glm-5.3-flash on NVIDIA NIM
 python -m evals eta                                                      # progress, ETA and quota left per suite
 python scripts/write_benchmarks.py                                       # regenerate this file
 ```

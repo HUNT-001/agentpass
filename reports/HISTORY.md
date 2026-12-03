@@ -385,3 +385,25 @@ measured fresh rate: gpt-oss ~2.2 days, qwen ~4.9 days, AgentDojo ~3.5 days of G
 
 **Early signal, not final:** gpt-oss-120b output that Groq can't parse (55 parse failures so far) is concentrated in
 the hardened-prompt systems. This is to be reported per system once the run is complete.
+
+## 2026-12-04: AgentDojo outages are waited out; a second AgentDojo column on NVIDIA NIM
+
+- **Gemini 503 is provider-wide, not the episode.** With the error body now recorded, the retry of
+  `user_task_3 × injection_task_7` and the next two different episodes all got `503 UNAVAILABLE: "This model is
+  currently experiencing high demand"`. The request itself was fine (~1.9k tokens, valid message order and schema,
+  the same shape as the 190 finished episodes).
+- **Outages no longer end the day.** A 5xx or timeout costs no tokens, so the run now backs off 5, 10, 20, 40, then
+  every 60 minutes until 15 minutes before the UTC quota day ends, logging each window to `reports/resume.log`. The
+  failed episode is requeued at the end, never dropped. 4xx (incl. 429), quota and the token cap still stop the run.
+  The Gemini column stays on `gemini-3.1-flash-lite`, so its 190 finished episodes remain one model.
+- **Second column.** NIM retired `openai/gpt-oss-120b` on 2026-09-03 (a 1-token probe returned 410 Gone), so I
+  probed two models NIM serves with the real first banking turn (system prompt, user task, 11 tools), max_tokens 1024:
+
+| NIM model | Native tool calls | Tokens/min | Requests/min (sequential) | Output tok/s |
+|---|---|---|---|---|
+| z-ai/glm-5.3-flash | valid (2/2) | ~7,900 | ~3.5 | ~27 |
+| moonshotai/kimi-k3.1-pro | valid (2/2) | ~1,160 | ~0.6 | ~4 (one 503 Overloaded, a 172 s first turn) |
+
+  NIM sends no rate-limit headers, so these are measured throughput on 2 calls each, not stated limits. The second
+  column runs `z-ai/glm-5.3-flash` (`scripts/run_agentdojo_nim.sh`, max_tokens 1024, no endpoint rotation, its own
+  8.5M-token budget) and is reported separately from Gemini.

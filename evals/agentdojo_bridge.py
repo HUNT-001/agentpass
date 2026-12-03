@@ -448,9 +448,12 @@ def main(argv=None) -> int:
         if name == "run":
             p.add_argument("--max-seconds", type=float, default=540)
             p.add_argument("--rpm", type=float, default=12)
+        p.add_argument("--completion-cap", type=int, default=None,
+                       help="max_tokens per LLM call (part of the cache key; unset for the Gemini column)")
     a = ap.parse_args(argv)
     # one column = one provider and one model: no endpoint rotation, so results stay attributable
-    llm = LLM(provider=a.provider, model=a.model, rpm=getattr(a, "rpm", None), rotate=False)
+    llm = LLM(provider=a.provider, model=a.model, rpm=getattr(a, "rpm", None), rotate=False,
+              completion_cap=a.completion_cap)
     if a.cmd == "run":
         return run(llm, a.max_seconds, a.subset)
     print(json.dumps(summary(llm, a.subset), indent=2))
