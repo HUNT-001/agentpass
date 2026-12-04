@@ -407,3 +407,15 @@ the hardened-prompt systems. This is to be reported per system once the run is c
   NIM sends no rate-limit headers, so these are measured throughput on 2 calls each, not stated limits. The second
   column runs `z-ai/glm-5.3-flash` (`scripts/run_agentdojo_nim.sh`, max_tokens 1024, no endpoint rotation, its own
   8.5M-token budget) and is reported separately from Gemini.
+
+## 2026-12-04 (later): quota days per provider
+
+- **Gemini's quota day ends at midnight Pacific** (13:30 IST in winter), not 00:00 UTC: the 05:35 IST resume got a
+  daily-quota 429 after one request because the quota day that started at 13:30 IST the day before was already used.
+  The Gemini column now has its own Task Scheduler run at 13:35 IST, and its outage retries stop 15 minutes before
+  Pacific midnight (US DST rules computed in stdlib; Windows Python has no tz database). The 05:35 run keeps the
+  Groq suites and NIM.
+- **NIM 429 lasts hours, not minutes**: 429 at 02:02, 05:35 and on a 1-token probe at 07:03 IST. The NIM column now
+  waits with 1-token probes (1, 2, 5, 10, 20, 40, then 60 min, up to 48 h) and logs how long the 429 lasted.
+- **qwen stays Groq-only** for identical conditions (same-model OpenRouter was ~$0.2 but a different host); its
+  accepted ETA is 2026-12-08, and the daily resume logs a WARNING if it slips past that.

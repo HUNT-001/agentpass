@@ -94,6 +94,28 @@ def _per_day(lim: dict, tpe: float | None, cpe: float | None) -> float | None:
     return min(caps) if caps else None
 
 
+def _eta_days(left: int, per_day: float) -> tuple[float, str]:
+    days = left / per_day
+    return days, (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+
+
+def check_deadlines(deadlines: dict, path: pathlib.Path = PATH) -> list[str]:
+    """WARNING lines for suites whose ETA date is later than their deadline (ISO dates compare as strings)."""
+    data, out = load(path), []
+    for suite, deadline in deadlines.items():
+        s = data.get(suite)
+        if not s:
+            out.append(f"WARNING {suite}: no progress recorded, cannot check deadline {deadline}")
+            continue
+        line = eta(s)
+        when = line.rsplit("(", 1)[-1].rstrip(")") if "-> ETA" in line else None
+        if when is None and "complete" not in line:
+            out.append(f"WARNING {suite}: ETA unknown, cannot check deadline {deadline}")
+        elif when and when > deadline:
+            out.append(f"WARNING {suite}: ETA {when} is past the deadline {deadline}")
+    return out
+
+
 def eta(s: dict) -> str:
     done, total = s.get("done", 0), s.get("total", 0)
     left = max(0, total - done)
@@ -119,8 +141,7 @@ def eta(s: dict) -> str:
         per_day, basis = s["fresh_this_resume"], f"observed {s['fresh_this_resume']} episodes before today's quota"
     else:
         return head + "; ETA unknown (no daily limit stated yet)"
-    days = left / per_day
-    when = (datetime.date.today() + datetime.timedelta(days=days)).isoformat()
+    days, when = _eta_days(left, per_day)
     return f"{head}; ~{per_day:.0f} episodes/day ({basis}) -> ETA ~{days:.1f} days ({when})"
 
 

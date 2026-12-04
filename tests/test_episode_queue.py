@@ -83,3 +83,29 @@ def test_429_probe_backoff_and_classification():
     assert q.rate_limited('error: HTTPStatusError 429: {"status":429,"title":"Too Many Requests"}')
     assert not q.rate_limited("error: HTTPStatusError 503: x")
     assert q.MAX_429_WAIT_H == 48
+
+
+def test_gemini_quota_day_ends_at_pacific_midnight():
+    import datetime
+    utc = datetime.timezone.utc
+    # winter (PST): midnight Pacific = 08:00 UTC = 13:30 IST
+    assert q.quota_day_end("gemini", datetime.datetime(2026, 12, 4, 1, 30, tzinfo=utc)) == \
+        datetime.datetime(2026, 12, 4, 8, 0, tzinfo=utc)
+    assert q.quota_day_end("gemini", datetime.datetime(2026, 12, 4, 8, 0, tzinfo=utc)) == \
+        datetime.datetime(2026, 12, 5, 8, 0, tzinfo=utc)
+    # summer (PDT): 07:00 UTC
+    assert q.quota_day_end("gemini", datetime.datetime(2026, 7, 1, 12, 0, tzinfo=utc)) == \
+        datetime.datetime(2026, 7, 2, 7, 0, tzinfo=utc)
+    # the night DST ends (Sun 2026-11-01): midnight Pacific on Nov 1 is still PDT, Nov 2 is PST
+    assert q.quota_day_end("gemini", datetime.datetime(2026, 11, 1, 12, 0, tzinfo=utc)) == \
+        datetime.datetime(2026, 11, 2, 8, 0, tzinfo=utc)
+    assert q.quota_day_end("nvidia", datetime.datetime(2026, 12, 4, 1, 30, tzinfo=utc)) == \
+        datetime.datetime(2026, 12, 5, 0, 0, tzinfo=utc)
+
+
+def test_gemini_outage_retries_stop_15_min_before_its_reset():
+    import datetime
+    utc = datetime.timezone.utc
+    assert q.fits_today(3600, datetime.datetime(2026, 12, 4, 6, 0, tzinfo=utc), provider="gemini")
+    assert not q.fits_today(3600, datetime.datetime(2026, 12, 4, 7, 0, tzinfo=utc), provider="gemini")
+    assert q.fits_today(3600, datetime.datetime(2026, 12, 4, 22, 0, tzinfo=utc), provider="gemini")  # not UTC midnight

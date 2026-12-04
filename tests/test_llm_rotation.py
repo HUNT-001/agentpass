@@ -246,3 +246,18 @@ def test_probe_sends_one_token_and_logs_only_success(clean_env, monkeypatch, tmp
     assert all(b["max_tokens"] == 1 and len(b["messages"]) == 1 for b in sent)
     lines = L.QUOTA_LOG.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and lines[0].split("\t")[4:6] == ["8", "1"]
+
+
+def test_deadline_warning_only_when_eta_slips(tmp_path):
+    import datetime
+    from evals import progress
+    p = tmp_path / "progress.json"
+    base = {"total": 1050, "tokens_per_new_episode": 1000, "calls_per_new_episode": 1, "endpoints": ["groq"],
+            "limits": {"groq": {"tokens_per_day": 100000, "requests_per_day": 1000}}}  # 100 episodes/day
+    progress.update("layer2:m", path=p, done=750, **base)  # 300 left -> 3 days
+    soon = (datetime.date.today() + datetime.timedelta(days=5)).isoformat()
+    late = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+    assert progress.check_deadlines({"layer2:m": soon}, p) == []
+    w = progress.check_deadlines({"layer2:m": late}, p)
+    assert len(w) == 1 and w[0].startswith("WARNING layer2:m: ETA ") and late in w[0]
+    assert "no progress" in progress.check_deadlines({"layer2:x": soon}, p)[0]

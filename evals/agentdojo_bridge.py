@@ -358,7 +358,7 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
             todo.append(todo[i])  # the failed episode itself is retried later, never dropped
             outage += 1
             wait = episode_queue.backoff_minutes(outage) * 60
-            if not episode_queue.fits_today(wait):
+            if not episode_queue.fits_today(wait, provider=llm.provider):
                 episode_queue.log_resume(f"{column}: outage retry #{outage} would cross the quota day; stopping, "
                                          f"the next daily resume continues ({status[:120]})")
                 print("  provider outage past the end of the quota day: stopping; finished episodes are kept.",

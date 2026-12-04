@@ -35,7 +35,9 @@ def main(argv=None) -> int:
     rep.add_argument("dir")
     hl = sub.add_parser("headline")
     hl.add_argument("dir", nargs="?", default=str(runner.ROOT / "reports"))
-    sub.add_parser("eta")
+    et = sub.add_parser("eta")
+    et.add_argument("--deadline", action="append", default=[], metavar="SUITE=YYYY-MM-DD",
+                    help="print a WARNING line when that suite's ETA is later than the date")
     chk = sub.add_parser("check")
     chk.add_argument("dir")
     chk.add_argument("--baseline", help="results.json to compare against (fails on >5 point regressions)")
@@ -48,8 +50,10 @@ def main(argv=None) -> int:
         print(report.headline(json.loads((pathlib.Path(a.dir) / "latest.json").read_text(encoding="utf-8"))))
         return 0
     if a.cmd == "eta":
-        from .progress import print_eta
+        from .progress import check_deadlines, print_eta
         print_eta()
+        for line in check_deadlines(dict(d.split("=", 1) for d in a.deadline)):
+            print(line)
         return 0
     if a.cmd == "check":
         from .check import check

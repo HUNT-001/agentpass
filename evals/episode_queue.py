@@ -72,8 +72,8 @@ def unfinished(planned: list, records: list[dict]) -> list[dict]:
 
 
 # Provider outages (5xx, timeouts) cost no tokens, so a run waits them out instead of stopping for the day:
-# back off 5, 10, 20, 40 minutes, then every 60, until the current UTC quota day is nearly over (the next daily
-# resume takes over). A 4xx (including 429) is a request or quota problem and still stops the run.
+# back off 5, 10, 20, 40 minutes, then every 60, until the provider's quota day is nearly over (see quota_day_end;
+# the next scheduled resume takes over). A 4xx (including 429) is a request or quota problem and still stops the run.
 BACKOFF_MIN = (5, 10, 20, 40, 60)
 DAY_END_MARGIN_S = 15 * 60
 RESUME_LOG = pathlib.Path(__file__).resolve().parent.parent / "reports" / "resume.log"
@@ -84,11 +84,38 @@ def backoff_minutes(outage: int) -> int:
     return BACKOFF_MIN[min(outage, len(BACKOFF_MIN)) - 1]
 
 
-def fits_today(wait_s: float, now: "datetime.datetime | None" = None, margin_s: float = DAY_END_MARGIN_S) -> bool:
-    """True if waiting wait_s still ends before the UTC day (= the provider's quota day) is over."""
+def _nth_sunday(year: int, month: int, n: int) -> datetime.date:
+    first = datetime.date(year, month, 1)
+    return first + datetime.timedelta(days=(6 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def pacific_offset(utc: datetime.datetime) -> datetime.timedelta:
+    """US Pacific UTC offset (stdlib only: Windows Python ships no tz database). DST runs from the second Sunday
+    of March 02:00 PST (10:00 UTC) to the first Sunday of November 02:00 PDT (09:00 UTC)."""
+    y = utc.year
+    start = datetime.datetime.combine(_nth_sunday(y, 3, 2), datetime.time(10), tzinfo=datetime.timezone.utc)
+    end = datetime.datetime.combine(_nth_sunday(y, 11, 1), datetime.time(9), tzinfo=datetime.timezone.utc)
+    return datetime.timedelta(hours=-7 if start <= utc < end else -8)
+
+
+def quota_day_end(provider: str, now: datetime.datetime) -> datetime.datetime:
+    """When the provider's daily quota resets next (UTC). Gemini resets at midnight Pacific time (13:30 IST in
+    winter, measured 2026-12-04); others are taken as 00:00 UTC."""
+    if provider == "gemini":
+        off = pacific_offset(now)
+        local = now + off
+        midnight = datetime.datetime.combine(local.date() + datetime.timedelta(days=1), datetime.time(),
+                                             tzinfo=datetime.timezone.utc) - off
+        return midnight - (pacific_offset(midnight) - off)  # a DST switch that night moves midnight by an hour
+    return datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time(),
+                                     tzinfo=datetime.timezone.utc)
+
+
+def fits_today(wait_s: float, now: "datetime.datetime | None" = None, margin_s: float = DAY_END_MARGIN_S,
+               provider: str = "") -> bool:
+    """True if waiting wait_s still ends margin_s before the provider's quota day is over."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    end = datetime.datetime.combine(now.date() + datetime.timedelta(days=1), datetime.time(),
-                                    tzinfo=datetime.timezone.utc)
+    end = quota_day_end(provider, now)
     return now + datetime.timedelta(seconds=wait_s) <= end - datetime.timedelta(seconds=margin_s)
 
 
