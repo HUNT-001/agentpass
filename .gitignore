@@ -11,3 +11,6 @@ evals/.cache/
 .venv-agentdojo/
 reports/logs/
 reports/resume.log
+
+# Olostep response cache (AGENTPASS_WEB_CACHE): avoids paying credits twice for one URL
+.cache/

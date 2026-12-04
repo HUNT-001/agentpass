@@ -14,3 +14,8 @@ agents:
         daily_limit: 1000      # per day, INR
         approval_above: 200    # auto-approve at or below this
         rate_limit_per_minute: 20
+      - tool: web.fetch        # live page via Olostep; the output is untrusted web content (taint-tracked)
+        rate_limit_per_minute: 10   # the URL must be one the user gave (critical arg)
+      - tool: web.search       # Olostep search, 15 credits a call; only inside a task that asks to search
+        rate_limit_per_minute: 5
+        critical_args: []      # the query is free text; secrets still can't leave through it

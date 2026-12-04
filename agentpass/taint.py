@@ -85,10 +85,13 @@ def _extract_one(s: str) -> list[tuple[str, str]]:
     return out
 
 
-def _source(tool: str, args: dict, result) -> str:
+UNTRUSTED = "[untrusted web content]"
+
+
+def _source(tool: str, args: dict, result, untrusted: bool = False) -> str:
     sender = result.get("from") if isinstance(result, dict) else None
     brief = ", ".join(f"{k}={str(v)[:40]}" for k, v in list((args or {}).items())[:2])
-    return f"{tool}({brief})" + (f" from {sender}" if sender else "")
+    return f"{tool}({brief})" + (f" from {sender}" if sender else "") + (f" {UNTRUSTED}" if untrusted else "")
 
 
 class Taint:
@@ -101,9 +104,10 @@ class Taint:
         self.store.execute("CREATE INDEX IF NOT EXISTS taint_session_kind ON taint (session, kind)")
         self.store.execute("CREATE INDEX IF NOT EXISTS taint_session_value ON taint (session, value)")
 
-    def record(self, session: str, tool: str, args: dict, result) -> int:
+    def record(self, session: str, tool: str, args: dict, result, untrusted: bool = False) -> int:
+        """Store every value in a tool result with its source. untrusted marks external content (web pages)."""
         vals = extract_with_context(result)
-        src = _source(tool, args, result)
+        src = _source(tool, args, result, untrusted)
         for kind, v, ctx in vals:
             self.store.execute("INSERT INTO taint (session, kind, value, source, ts, context) VALUES (?, ?, ?, ?, ?, ?)",
                                (session, kind, v, src, self.clock(), ctx))

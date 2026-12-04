@@ -24,6 +24,7 @@ from .mandate import MandateError, Mandates, extract
 from . import content as contentlib
 from . import judge as judgelib
 from . import taint as taintlib
+from . import web as weblib
 from .policy import Decision, PolicyEngine
 from .ratelimit import RateLimiter
 from .store import Revocations, Store
@@ -91,6 +92,9 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                      mirror_every=max(1, mirror_every))
     wallet = MockWallet(wallet_balance, store=store, clock=clock)
     tools, approvals = ToolRegistry(wallet), ApprovalQueue(store, clock=clock)
+    # live web tools (Olostep) only where the policy allows them; callers may still replace them via register()
+    named = {r.get("tool") for a in (engine.rules.get("agents") or {}).values() for r in (a or {}).get("allow", [])}
+    weblib.register(tools, sorted(named & set(weblib.SCHEMAS)))
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)
     mandates = Mandates(store, issuer.key, clock=clock)
     taint = taintlib.Taint(store, clock=clock)
@@ -250,6 +254,26 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         effect = "approval" if agent_rules.get("taint_action") == "approval" else "deny"
         return Decision(effect, f"provenance: {reason}", "taint")
 
+    def web_provenance(claims: dict, tool: str, args: dict) -> list[dict]:
+        """Critical values of a call that appeared in untrusted web content this task fetched, with the page line."""
+        session = claims.get("mandate") or claims.get("jti") or "-"
+        rule = engine.rule_for(claims["agent"], tool) or {}
+        out = []
+        for k in rule.get("critical_args", taintlib.CRITICAL.get(tool, [])):
+            v = args.get(k)
+            if v is None or isinstance(v, (dict, list)):
+                continue
+            forms = {str(v)}
+            if k == "amount":
+                try:
+                    forms.add(str(taintlib.parse_amount(v).quantize(taintlib.Decimal("0.01"))))
+                except taintlib.InvalidAmount:
+                    pass
+            hits = {(src, line) for f in forms for src, line in taint.evidence(session, f)}
+            out += [{"arg": k, "value": str(v)[:80], "source": src, "line": line}
+                    for src, line in sorted(hits) if src.endswith(taintlib.UNTRUSTED)]
+        return out
+
     def content_gate(claims: dict, tool: str, args: dict) -> Decision | None:
         """Links, lookalike domains and credential-harvesting text in what the agent writes."""
         agent = claims["agent"]
@@ -291,7 +315,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             raise HTTPException(400, str(exc)[:200])
         record(agent, principal, tool, args, decision, reason, "executed", **extra)
         session = extra.get("mandate") or extra.get("jti") or "-"
-        taint.record(session, tool, args, result)
+        taint.record(session, tool, args, result, untrusted=tools.untrusted(tool))
         if not (engine.rule_for(agent, tool) or {}).get("read_only"):
             taint.record_written(session, args)
         prule = engine.rule_for(agent, tool) or {}
@@ -402,7 +426,9 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                 if jd is not None:
                     d = jd
             if d.effect == "deny":
-                record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag)
+                prov = web_provenance(claims, req.tool, req.args)  # only ever non-empty for untrusted web tools
+                record(agent, principal, req.tool, req.args, d.effect, d.reason, "blocked", **tag,
+                       **({"provenance": prov} if prov else {}))
                 raise HTTPException(403, d.reason)
             limiter.hit(agent, req.tool)
             if d.effect == "approval":

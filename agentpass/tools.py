@@ -33,13 +33,18 @@ class ToolRegistry:
             "wallet.pay": self._wallet_pay,
         }
         self._schemas = dict(SCHEMAS)
+        self._untrusted: set[str] = set()  # tools whose output is untrusted external content (see web.py)
 
     def names(self) -> list[str]:
         return list(self._tools)
 
-    def register(self, name: str, fn, schema: dict) -> None:
-        """Add a tool. fn(agent, **args)."""
+    def register(self, name: str, fn, schema: dict, untrusted: bool = False) -> None:
+        """Add (or replace) a tool. fn(agent, **args). untrusted: its output is external content (web pages)."""
         self._tools[name], self._schemas[name] = fn, schema
+        (self._untrusted.add if untrusted else self._untrusted.discard)(name)
+
+    def untrusted(self, tool) -> bool:
+        return tool in self._untrusted
 
     def schema(self, tool) -> dict | None:
         return self._schemas.get(tool) if isinstance(tool, str) else None

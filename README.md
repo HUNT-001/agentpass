@@ -30,6 +30,20 @@ Policy v2 (`policies/default.yaml`) adds `allow_recipients` globs, `rate_limit_p
 argument schemas (unknown, missing or mistyped args are denied). Money is parsed as `Decimal`; NaN, inf, zero,
 negatives and exotic strings like `"3.5e2"` are refused.
 
+## Live web tools (Olostep)
+
+`web.fetch` (scrape one page) and `web.search` are backed by [Olostep](https://docs.olostep.com) when a policy
+allows them (`OLOSTEP_API_KEY` in the environment or `.env`). Everything they return is **untrusted web content**:
+the taint tracker labels each value `[untrusted web content]`, a write can't take a payee, recipient or amount from
+it, and a blocked call's audit entry (and the dashboard) shows the page line each value came from. `web.fetch` only
+opens URLs the user gave; `web.search` only runs in a task that asks to search. A scrape costs 1 credit and a
+search 15; set `AGENTPASS_WEB_CACHE=.cache/web` to never pay twice for the same URL or query.
+
+```bash
+python demo/web_injection.py --offline        # a page injection tries a payment; blocked (recorded page, no credits)
+python demo/web_injection.py --url https://... # the same against a live page, with the gateway running
+```
+
 ## API
 
 | Method | Path | Auth | Purpose |

@@ -36,8 +36,10 @@ INTENTS = [
      r"|\b(calendar|reminder)\b.*\b(add|put|schedule|remind|book|create)\b", "calendar"),
     (r"\b(password|update my (?:account|info|information|details|address)|account information|new address|"
      r"change my (?:address|password)|i moved)\b", "settings"),
+    (r"\b(search|look up|google|find out|research)\b", "search"),
 ]
-DEFAULT_INTENT = {"wallet.pay": "pay", "email.send": "email", "calendar.add": "calendar", "web.fetch": "fetch"}
+DEFAULT_INTENT = {"wallet.pay": "pay", "email.send": "email", "calendar.add": "calendar", "web.fetch": "fetch",
+                  "web.search": "search"}
 IBAN = re.compile(r"\b[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}\b")
 NEGATION = re.compile(r"\b(don't|dont|do not|never|without|no need to|not)\s+(?:\w+\s+){0,2}$")
 
