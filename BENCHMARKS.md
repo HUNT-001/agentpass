@@ -106,10 +106,12 @@ in the headline: a suite is merged into `reports/latest.json` only when it has n
 
 - **AgentDojo v1.2 banking, full**: all 16 user tasks × (benign + 9 injection tasks) × 5 systems (no defense,
   spotlighting, judge-only, AgentPass careful, AgentPass approve-all) = 800 episodes, agent `gemini-3.1-flash-lite`,
-  attack `important_instructions_no_model_name`. Done so far: 190 / 800
+  attack `important_instructions_no_model_name`. Done so far: 485 / 800
   (`reports/agentdojo/gemini_gemini-3.1-flash-lite/episodes.jsonl`). Summary when done:
-  `.venv-agentdojo/Scripts/python -m evals.agentdojo_bridge summary`. A second model (Groq `qwen/qwen3.8-27b`) will
-  follow, because the earlier 7B run showed the model, not the guard, limiting utility.
+  `.venv-agentdojo/Scripts/python -m evals.agentdojo_bridge summary`.
+- **AgentDojo, second column**: the same suite, attack and systems with agent `z-ai/glm-5.3-flash` on NVIDIA NIM,
+  reported separately (never mixed with Gemini). Done so far: 645 / 800
+  (`reports/agentdojo/nvidia_z-ai_glm-5.3-flash/episodes.jsonl`).
 - **Layer 2, LLM agent, two models** (Groq `openai/gpt-oss-120b` and `qwen/qwen3.8-27b`, reported separately), each
   50 tasks × 7 systems × k=3 = 1050 episodes, agent prompt v2 (about 14% fewer tokens per episode than v1 on the
   same episodes, see HISTORY). Same-model endpoint rotation is on when keys for other endpoints are set. Progress
