@@ -1,5 +1,8 @@
 # AgentPass
 
+[![tests and evals](https://github.com/HUNT-001/agentpass/actions/workflows/evals.yml/badge.svg?branch=main)](https://github.com/HUNT-001/agentpass/actions/workflows/evals.yml)
+
+
 Agents act for people but can't prove who they act for, and nothing stops them overspending or emailing the wrong person.
 AgentPass is a gateway that sits between an agent and its tools and gives every call:
 
