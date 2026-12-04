@@ -76,3 +76,10 @@ def test_log_resume_appends_a_stamped_line(tmp_path):
     q.log_resume("agentdojo x: provider back", log)
     lines = log.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 and lines[0].endswith("outage retry #1 in 5 min") and lines[0][:4].isdigit()
+
+
+def test_429_probe_backoff_and_classification():
+    assert [q.probe_backoff_minutes(n) for n in range(1, 10)] == [1, 2, 5, 10, 20, 40, 60, 60, 60]
+    assert q.rate_limited('error: HTTPStatusError 429: {"status":429,"title":"Too Many Requests"}')
+    assert not q.rate_limited("error: HTTPStatusError 503: x")
+    assert q.MAX_429_WAIT_H == 48

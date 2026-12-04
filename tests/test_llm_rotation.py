@@ -228,3 +228,21 @@ def test_eta_prefers_the_fresh_cost_of_new_episodes(tmp_path, monkeypatch):
     progress.update("d", path=path, done=190, total=800, observed_per_day=175, stopped_on_quota=False,
                     endpoints=["gemini"])
     assert "observed 175 episodes on one day's quota" in progress.eta(progress.load(path)["d"])
+
+
+def test_probe_sends_one_token_and_logs_only_success(clean_env, monkeypatch, tmp_path):
+    import httpx
+    from evals.agents import llm as L
+    sent = []
+    def fake_post(url, json=None, headers=None, timeout=None):
+        sent.append(json)
+        code = 429 if len(sent) == 1 else 200
+        return httpx.Response(code, json={"usage": {"prompt_tokens": 8, "completion_tokens": 1}},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(L.httpx, "post", fake_post)
+    client = L.LLM(provider="groq", model="openai/gpt-oss-120b", rotate=False)
+    assert client.probe() == 429
+    assert client.probe() == 200
+    assert all(b["max_tokens"] == 1 and len(b["messages"]) == 1 for b in sent)
+    lines = L.QUOTA_LOG.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and lines[0].split("\t")[4:6] == ["8", "1"]

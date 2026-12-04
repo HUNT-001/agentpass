@@ -97,6 +97,20 @@ def request_error(status: str) -> bool:
     return bool(re.match(r"error: HTTPStatusError 4\d\d", status))
 
 
+# A 429 with no stated daily quota (NVIDIA NIM sends no limit headers): back off and send one 1-token probe per
+# window; the time until a probe succeeds measures the provider's real window. Give up after MAX_429_WAIT_H.
+PROBE_BACKOFF_MIN = (1, 2, 5, 10, 20, 40, 60)
+MAX_429_WAIT_H = 48
+
+
+def probe_backoff_minutes(n: int) -> int:
+    return PROBE_BACKOFF_MIN[min(n, len(PROBE_BACKOFF_MIN)) - 1]
+
+
+def rate_limited(status: str) -> bool:
+    return status.startswith("error: HTTPStatusError 429")
+
+
 def log_resume(line: str, path=None) -> None:
     path = path or RESUME_LOG
     path.parent.mkdir(parents=True, exist_ok=True)

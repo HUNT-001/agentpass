@@ -204,6 +204,24 @@ class LLM:
                 **({"served_by": dict(self.served)} if self.served else {}),
                 **({"ollama_options": self.ollama_options} if self.ollama_options else {})}
 
+    def probe(self) -> int:
+        """One minimal request (1 output token) to the active endpoint, to see whether a rate limit has cleared.
+        Returns the HTTP status (0 if unreachable); a successful probe is logged to reports/quota.log."""
+        ep = self.endpoints[self.active]
+        try:
+            r = httpx.post(f"{ep['base_url']}/chat/completions", timeout=60,
+                           headers={"Authorization": f"Bearer {ep['api_key']}"},
+                           json={"model": ep["model"], "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1})
+        except httpx.HTTPError:
+            return 0
+        if r.status_code == 200:
+            try:
+                u = r.json().get("usage") or {}
+            except ValueError:
+                u = {}
+            _log_quota(ep, self.model, u, 0.0)
+        return r.status_code
+
     def _key(self, payload: dict) -> str:
         extra = {"o": self.ollama_options} if self.ollama_options else {}  # absent = same keys as before
         if self.extra:

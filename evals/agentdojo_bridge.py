@@ -372,6 +372,32 @@ def run(llm: LLM, max_seconds: float, subset: bool) -> int:
             time.sleep(wait)
             slept += wait
             continue
+        if episode_queue.rate_limited(status):  # 429 without a stated daily quota: probe until it clears
+            todo.insert(i + 1, todo[i])  # retry this same episode first once it has cleared
+            waited, n, code = 0, 0, 429
+            while code == 429:
+                n += 1
+                wait = episode_queue.probe_backoff_minutes(n) * 60
+                if waited + wait > episode_queue.MAX_429_WAIT_H * 3600:
+                    episode_queue.log_resume(f"{column}: 429 not cleared after {waited / 3600:.1f} h of probes; "
+                                             "stopping (account credits or a multi-day cap?)")
+                    _progress(llm, path, suite, subset)
+                    return 7
+                until = time.strftime("%H:%M", time.localtime(time.time() + wait))
+                episode_queue.log_resume(f"{column}: 429, probe #{n} in {wait // 60} min (until {until})")
+                print(f"  429: probe #{n} in {wait // 60} min (until {until})", flush=True)
+                time.sleep(wait)
+                slept += wait
+                waited += wait
+                code = llm.probe()
+                episode_queue.log_resume(f"{column}: probe #{n} after {waited // 60} min of 429: HTTP {code}")
+            if code == 200:
+                episode_queue.log_resume(f"{column}: 429 cleared after {waited // 60} min of probes "
+                                         f"(first 429 at {rec['at']})")
+                from . import progress
+                progress.update(f"agentdojo:{llm.provider}/{llm.model}" + (":subset" if subset else ""),
+                                limits={llm.endpoints[llm.active]["name"]: {"429_cleared_after_min": waited // 60}})
+            continue
         if outage and status == "ok":
             episode_queue.log_resume(f"{column}: provider back after {outage} outage retries")
         outage = 0 if status == "ok" else outage
