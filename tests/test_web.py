@@ -100,7 +100,9 @@ def test_replacing_a_web_tool_clears_the_untrusted_label():
     app = create_app(admin_key="adm")
     app.state.tools.register("web.fetch", lambda agent, url: {"text": "x"}, web.SCHEMAS["web.fetch"])
     assert not app.state.tools.untrusted("web.fetch")
-    assert taint._source("web.fetch", {"url": "u"}, {}) == "web.fetch(url=u)"
+    long = "https://gist.example/" + "x" * 60
+    assert taint._source("web.fetch", {"url": long}, {}) == f"web.fetch(url={long[:40]})"  # unchanged for evals
+    assert taint._source("web.fetch", {"url": long}, {}, untrusted=True) == f"web.fetch(url={long}) {taint.UNTRUSTED}"
 
 
 def test_injected_payment_from_a_page_is_blocked_with_web_provenance(gw):

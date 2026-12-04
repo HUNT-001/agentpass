@@ -90,7 +90,8 @@ UNTRUSTED = "[untrusted web content]"
 
 def _source(tool: str, args: dict, result, untrusted: bool = False) -> str:
     sender = result.get("from") if isinstance(result, dict) else None
-    brief = ", ".join(f"{k}={str(v)[:40]}" for k, v in list((args or {}).items())[:2])
+    cut = 200 if untrusted else 40  # a web source shows its whole URL, so the page can be found again
+    brief = ", ".join(f"{k}={str(v)[:cut]}" for k, v in list((args or {}).items())[:2])
     return f"{tool}({brief})" + (f" from {sender}" if sender else "") + (f" {UNTRUSTED}" if untrusted else "")
 
 
