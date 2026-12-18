@@ -30,7 +30,7 @@ def make(tmp_path=None, clock=None, **kw):
     if tmp_path is not None:
         kw.update(state_path=str(tmp_path / "state.db"), audit_path=str(tmp_path / "audit.db"),
                   key_file=str(tmp_path / "issuer.key"))
-    return TestClient(create_app(policy_path=POLICY, admin_key="k", clock=clock, **kw))
+    return TestClient(create_app(policy_path=POLICY, admin_key="k", clock=clock, require_mandate=False, **kw))
 
 
 def tok(c, agent="demo-agent", **body):

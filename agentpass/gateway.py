@@ -1,5 +1,6 @@
 """AgentPass HTTP gateway. Run: uvicorn agentpass.gateway:app --reload"""
 import collections
+import logging
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from .tools import ToolRegistry
 from .wallet import MockWallet
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+log = logging.getLogger("agentpass")
 
 
 class TokenRequest(BaseModel):
@@ -60,7 +62,17 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                state_path: str | None = None, key_file: str | None = None, clock=None,
                wallet_balance=Decimal("5000"), checkpoint_every: int | None = None,
                witness_path: str | None = None, user_key: str | None = None,
-               profile_path: str | None = None, profiles: dict | None = None) -> FastAPI:
+               profile_path: str | None = None, profiles: dict | None = None,
+               require_mandate: bool | None = None) -> FastAPI:
+    """require_mandate (default on): every tool call needs a confirmed, signed, unexpired task mandate. Only
+    AGENTPASS_DEV=1 (or require_mandate=False from code, e.g. a policy-engine test harness) turns it off."""
+    dev = os.environ.get("AGENTPASS_DEV") == "1"
+    if require_mandate is None:
+        require_mandate = not dev
+    if not require_mandate:
+        bar = "!" * 78
+        log.warning("%s\n!! AgentPass DEV MODE: task mandates are NOT required. Agent calls with a bare identity"
+                    "\n!! token are evaluated by policy alone. Never run this in production.\n%s", bar, bar)
     policy_path = policy_path or os.environ.get("AGENTPASS_POLICY", str(ROOT / "policies" / "default.yaml"))
     audit_path = audit_path or os.environ.get("AGENTPASS_AUDIT_DB", ":memory:")
     state_path = state_path or os.environ.get("AGENTPASS_STATE_DB", ":memory:")
@@ -110,6 +122,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                               judge_screen=None,  # optional callable(text) -> injection score in [0, 1]
                               judge_timeout=float(os.environ.get("AGENTPASS_JUDGE_TIMEOUT", "10"))).items():  # setattr, so later assignments (app.state.judge = ...) take effect
         setattr(app.state, _k, _v)
+    app.state.require_mandate = require_mandate
 
     def lock_for(agent: str) -> threading.RLock:
         with locks_guard:
@@ -384,6 +397,11 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         mandates.revoke(mid)
         return {"revoked": mid}
 
+    @app.get("/status")
+    def status():
+        """Public: whether this gateway runs with its secure defaults (the dashboard shows a banner if not)."""
+        return {"require_mandate": require_mandate, "dev_mode": not require_mandate}
+
     @app.get("/tools")
     def list_tools():
         return {"tools": tools.names()}
@@ -396,6 +414,14 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             record(None, None, req.tool, req.args, "deny", str(exc), "unauthenticated")
             raise HTTPException(401, str(exc))
         agent, principal, jti = claims["agent"], claims["on_behalf_of"], claims["jti"]
+        if require_mandate:  # secure default: no confirmed, signed task mandate, no tool call (reads included)
+            mid = claims.get("mandate")
+            ok, why = mandates.validity(mid, agent) if mid else (False, "no task mandate")
+            if not ok:
+                reason = f"{why}: every call needs a task mandate the user confirmed (POST /tasks)"
+                record(agent, principal, req.tool, req.args, "deny", reason, "blocked", jti=jti,
+                       **({"mandate": mid} if mid else {}))
+                raise HTTPException(403, reason)
         with lock_for(agent):  # evaluate + execute atomically per agent, so parallel calls can't race limits
             if "tools" in claims and req.tool not in claims["tools"]:
                 reason = f"token is not scoped for '{req.tool[:64]}'"

@@ -11,7 +11,7 @@ ADMIN = {"X-Admin-Key": "k"}
 
 @pytest.fixture
 def client():
-    return TestClient(create_app(policy_path=POLICY, audit_path=":memory:", admin_key="k"))
+    return TestClient(create_app(policy_path=POLICY, audit_path=":memory:", admin_key="k", require_mandate=False))  # policy engine alone
 
 
 def token(c, agent="demo-agent"):

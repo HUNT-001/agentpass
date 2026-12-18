@@ -4,6 +4,7 @@ agents:
   demo-agent:
     allow:
       - tool: calendar.read
+        read_only: true          # still needs a valid task mandate, but not a listing in it
         rate_limit_per_minute: 60
       - tool: email.send
         approval: required
@@ -13,6 +14,7 @@ agents:
         max_amount: 500        # per call, INR
         daily_limit: 1000      # per day, INR
         approval_above: 200    # auto-approve at or below this
+        approval_even_in_mandate: true   # a payment over 200 still goes to the human, task or not
         rate_limit_per_minute: 20
       - tool: web.fetch        # live page via Olostep; the output is untrusted web content (taint-tracked)
         rate_limit_per_minute: 10   # the URL must be one the user gave (critical arg)

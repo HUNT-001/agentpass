@@ -94,7 +94,18 @@ def test_unconfirmed_revoked_and_tampered_mandates_are_refused(c):
     assert r.status_code == 403 and "signature" in r.json()["detail"]
 
 
-def test_agent_without_mandate_is_denied_when_policy_requires_one(c):
+def test_agent_without_mandate_is_denied_by_default_even_for_reads(c):
+    tok = c.post("/agents/assistant/token", json={"principal": "pavan"}, headers=ADMIN).json()["token"]
+    auth = {"Authorization": f"Bearer {tok}"}
+    r = call(c, auth, "calendar.read")
+    assert r.status_code == 403 and "no task mandate" in r.json()["detail"]
+    assert call(c, auth, "wallet.pay", to="bescom", amount=10).status_code == 403
+
+
+def test_policy_require_mandate_still_guards_writes_when_the_default_is_off(tmp_path):
+    (tmp_path / "p.yaml").write_text(yaml.safe_dump(POLICY))
+    c = TestClient(create_app(policy_path=str(tmp_path / "p.yaml"), admin_key="k", user_key="u",
+                              profiles={"pavan": PROFILE}, require_mandate=False))
     tok = c.post("/agents/assistant/token", json={"principal": "pavan"}, headers=ADMIN).json()["token"]
     auth = {"Authorization": f"Bearer {tok}"}
     assert call(c, auth, "calendar.read").status_code == 200

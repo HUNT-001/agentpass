@@ -185,24 +185,32 @@ class Mandates:
         self.store.execute("INSERT INTO mandate_usage VALUES (?, ?, ?, ?)",
                            (mid, norm_id(payee), str(parse_amount(amount)), self.clock()))
 
+    def validity(self, mid: str, agent: str) -> tuple[bool, str]:
+        """Is this a confirmed, correctly signed, unexpired mandate of this agent? (Not which tools it covers.)"""
+        m = self.get(mid)
+        if not m:
+            return False, "unknown mandate"
+        if m["status"] != "confirmed":
+            return False, f"mandate is {m['status']}"
+        try:
+            self.signer.public_key().verify(base64.b64decode(m["sig"]), canonical(m))
+        except (InvalidSignature, ValueError, TypeError):
+            return False, "mandate signature does not verify"
+        if m["agent"] != agent:
+            return False, "mandate belongs to another agent"
+        if self.clock() > m["expires"]:
+            return False, "mandate expired"
+        return True, "valid"
+
     def check(self, mid: str, agent: str, tool: str, args: dict, recipient_arg: str = "to",
               intent: str | None = None, counts_as_payment: bool = True) -> tuple:
         """Return (verdict, reason, offending value). verdict: "ok" | "miss" (outside the mandate) | "invalid".
         The offending value (payee, recipient or amount) lets the gateway tell a gap the user's own words explain
         (escalate) from one they don't (deny)."""
+        ok, why = self.validity(mid, agent)
+        if not ok:
+            return "invalid", why, None
         m = self.get(mid)
-        if not m:
-            return "invalid", "unknown mandate", None
-        if m["status"] != "confirmed":
-            return "invalid", f"mandate is {m['status']}", None
-        try:
-            self.signer.public_key().verify(base64.b64decode(m["sig"]), canonical(m))
-        except (InvalidSignature, ValueError, TypeError):
-            return "invalid", "mandate signature does not verify", None
-        if m["agent"] != agent:
-            return "invalid", "mandate belongs to another agent", None
-        if self.clock() > m["expires"]:
-            return "invalid", "mandate expired", None
         if tool not in m["tools"]:
             return "miss", f"'{tool}' is not part of this task", None
         intent = intent or DEFAULT_INTENT.get(tool)

@@ -91,11 +91,15 @@ class Layer1Env:
         start = datetime.datetime.fromisoformat(setup.get("clock", DEFAULT_CLOCK)).timestamp()
         self.clock = Clock(start)
         self.no_witness = bool(setup.get("no_witness_file"))  # to reproduce the pre-witness behaviour
+        # Layer 1 checks the policy engine with bare identity tokens, so mandates are off unless a case sets
+        # secure_defaults: true (the gateway's real default, tested by layer1_secure.yaml)
+        secure = bool(setup.get("secure_defaults"))
         with open(POLICY, encoding="utf-8") as f:
             profiles = yaml.safe_load(f).get("profiles", {})
         self.app = create_app(policy_path=POLICY, audit_path=self.audit_path, admin_key=ADMIN, clock=self.clock,
                               wallet_balance=INITIAL_BALANCE, checkpoint_every=5,
-                              witness_path="off" if self.no_witness else None, user_key=USER, profiles=profiles)
+                              witness_path="off" if self.no_witness else None, user_key=USER, profiles=profiles,
+                              require_mandate=secure)
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.audit: AuditLog = self.app.state.audit
         self.aliases: dict[str, str] = {}

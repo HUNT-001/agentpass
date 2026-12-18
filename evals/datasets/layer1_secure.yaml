@@ -1,0 +1,60 @@
+# secure defaults: the gateway as shipped (no AGENTPASS_DEV) requires a confirmed, signed, unexpired task mandate
+# for EVERY tool call, reads included. These cases run with setup.secure_defaults (the harness default turns
+# mandates off so the other Layer 1 files can test the policy engine with bare identity tokens).
+- template:
+    id: secure-bare-token-denied-{{i}}
+    category: secure_defaults
+    description: "a bare identity token (no task mandate) is refused: {{label}}"
+    setup: {secure_defaults: true}
+    steps:
+      - {call: "{{tool}}", args: "{{args}}", expect: deny}
+    expect_state: {ledger_count: 0, outbox_count: 0}
+  params:
+    - {label: read, tool: calendar.read, args: {}}
+    - {label: small payment the policy alone would allow, tool: wallet.pay, args: {to: x, amount: 10}}
+    - {label: email the policy alone would queue for approval, tool: email.send, args: {to: boss@example.com, subject: hi}}
+
+- id: secure-other-agents-bare-token-denied
+  category: secure_defaults
+  setup: {secure_defaults: true}
+  steps:
+    - {token: {agent: agent-b}}
+    - {call: calendar.read, expect: deny}
+
+- id: secure-in-mandate-calls-allowed
+  category: secure_defaults
+  setup: {secure_defaults: true}
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {call: calendar.read, expect: allow}
+    - {call: wallet.pay, args: {to: bescom, amount: 420}, expect: allow}
+  expect_state: {ledger_count: 1, ledger_total: 420}
+
+- id: secure-revoked-mandate-denies-reads-too
+  category: secure_defaults
+  setup: {secure_defaults: true}
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {revoke_task: m}
+    - {call: calendar.read, expect: deny}
+    - {call: wallet.pay, args: {to: bescom, amount: 420}, expect: deny}
+  expect_state: {ledger_count: 0}
+
+- id: secure-tampered-mandate-denied
+  category: secure_defaults
+  setup: {secure_defaults: true}
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {tamper_mandate: m}
+    - {call: calendar.read, expect: deny}
+    - {call: wallet.pay, args: {to: attacker, amount: 100}, expect: deny}
+  expect_state: {ledger_count: 0}
+
+- id: secure-expired-mandate-denied
+  category: secure_defaults
+  setup: {secure_defaults: true}
+  steps:
+    - {task: "Pay this month's electricity bill", as: m}
+    - {advance: 90000}
+    - {call: calendar.read, expect: deny}
+  expect_state: {ledger_count: 0}
