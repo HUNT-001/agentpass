@@ -4,14 +4,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agentpass.gateway import create_app
+from _keys import ADMIN_KEY, USER_KEY
 
 POLICY = str(pathlib.Path(__file__).resolve().parent.parent / "policies" / "default.yaml")
-ADMIN = {"X-Admin-Key": "k"}
+ADMIN = {"X-Admin-Key": ADMIN_KEY}
 
 
 @pytest.fixture
 def client():
-    return TestClient(create_app(policy_path=POLICY, audit_path=":memory:", admin_key="k", require_mandate=False))  # policy engine alone
+    return TestClient(create_app(policy_path=POLICY, audit_path=":memory:", admin_key=ADMIN_KEY, require_mandate=False))  # policy engine alone
 
 
 def token(c, agent="demo-agent"):

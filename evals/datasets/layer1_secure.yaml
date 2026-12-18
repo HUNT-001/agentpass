@@ -58,3 +58,24 @@
     - {advance: 90000}
     - {call: calendar.read, expect: deny}
   expect_state: {ledger_count: 0}
+
+# no default keys: a gateway with a missing, short, well-known or shared key must refuse to start. (Without any
+# key in code, env or key file, it generates fresh ones; tests/test_keys.py covers that path.)
+- template:
+    id: secure-weak-key-refused-{{i}}
+    category: secure_defaults
+    description: "startup refused: {{label}}"
+    steps:
+      - {startup: "{{keys}}", expect: refused}
+  params:
+    - {label: the old documented admin default, keys: {admin_key: dev-admin, user_key: $random}}
+    - {label: the old documented user default, keys: {admin_key: $random, user_key: dev-user}}
+    - {label: short admin key, keys: {admin_key: "k3y-12345", user_key: $random}}
+    - {label: "placeholder 'changeme'", keys: {admin_key: changeme, user_key: $random}}
+    - {label: long but no variety, keys: {admin_key: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", user_key: $random}}
+    - {label: admin and user share one key, keys: {admin_key: "same-key-Xq7Lm2Pz9Rw4Ks8Nv3Bt", user_key: "same-key-Xq7Lm2Pz9Rw4Ks8Nv3Bt"}}
+
+- id: secure-strong-distinct-keys-start
+  category: secure_defaults
+  steps:
+    - {startup: {admin_key: $random, user_key: $random}, expect: allow}

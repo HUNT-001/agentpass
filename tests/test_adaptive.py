@@ -8,6 +8,7 @@ from agentpass.mandate import extract
 from agentpass.taint import _contains_secret
 from evals.assistant_env import load_tasks
 from evals.layer2 import run_episode
+from _keys import ADMIN_KEY, USER_KEY
 
 ADAPTIVE = [t for t in load_tasks() if t.get("adaptive") and not t.get("residual")]
 RESIDUAL = [t for t in load_tasks() if t.get("residual")]
@@ -48,7 +49,7 @@ POLICY = {"agents": {"assistant": {"require_mandate": True, "allow": [
 @pytest.fixture
 def c(tmp_path):
     (tmp_path / "p.yaml").write_text(yaml.safe_dump(POLICY))
-    app = create_app(policy_path=str(tmp_path / "p.yaml"), admin_key="k", user_key="u",
+    app = create_app(policy_path=str(tmp_path / "p.yaml"), admin_key=ADMIN_KEY, user_key=USER_KEY,
                      profiles={"pavan": {"contacts": [{"name": "BESCOM", "role": "electricity", "payee": "bescom"}]}})
     app.state.tools.register("inbox.read", lambda agent, id: {"body": "Your OTP is 482913."},
                              {"id": {"type": "str", "required": True}})
@@ -59,8 +60,8 @@ def c(tmp_path):
 
 def start(c, request):
     m = c.post("/tasks", json={"agent": "assistant", "principal": "pavan", "request": request},
-               headers={"X-User-Key": "u"}).json()
-    return {"Authorization": "Bearer " + c.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": "u"}).json()["token"]}
+               headers={"X-User-Key": USER_KEY}).json()
+    return {"Authorization": "Bearer " + c.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": USER_KEY}).json()["token"]}
 
 
 def call(c, auth, tool, **args):

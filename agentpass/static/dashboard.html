@@ -6,7 +6,7 @@ td,th{padding:6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:to
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin:12px 0}
 .card{border:1px solid #ddd;border-radius:8px;padding:12px}.card .v{font-size:24px;font-weight:600;margin-top:4px}
 .card .s{color:#666;font-size:12px;margin-top:2px}.muted{color:#666}td.num{font-variant-numeric:tabular-nums}</style></head><body>
-<h1>AgentPass</h1><label>Admin key <input id="k" value="dev-admin"></label> <span id="chain"></span>
+<h1>AgentPass</h1><div id="dev" class="bad" hidden><b>DEV MODE: task mandates are not required. Never use this in production.</b></div><label>Admin key <input id="k" type="password" autocomplete="off" placeholder="from .agentpass/keys.json"></label> <span id="chain"></span>
 <p class="tabs"><button id="t-gw" class="on" onclick="tab('gw')">Gateway</button><button id="t-ev" onclick="tab('ev')">Evals</button></p>
 <div id="gw">
 <h2>Pending approvals</h2><table><thead><tr><th>Agent</th><th>For</th><th>Tool</th><th>Args</th><th>Why</th><th>Risk</th><th>Where the values came from</th><th></th></tr></thead><tbody id="ap"></tbody></table>
@@ -22,6 +22,7 @@ td,th{padding:6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:to
 </div>
 <script>
 const h=()=>({"X-Admin-Key":document.getElementById("k").value});
+(()=>{const k=document.getElementById("k");try{k.value=sessionStorage.getItem("ak")||""}catch(e){}k.addEventListener("change",()=>{try{sessionStorage.setItem("ak",k.value)}catch(e){}});fetch("/status").then(r=>r.json()).then(s=>{document.getElementById("dev").hidden=!s.dev_mode}).catch(()=>{})})();
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pc=m=>m&&m.value!=null?`${(100*m.value).toFixed(1)}%`:"n/a";
 const frac=m=>m&&m.n!=null?`${m.hits}/${m.n}`:"";

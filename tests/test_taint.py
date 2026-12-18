@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from agentpass.gateway import create_app
 from agentpass.normalize import fold, norm_amounts, norm_text
 from agentpass.taint import extract_values, lookalike_of, trusted
+from _keys import ADMIN_KEY, USER_KEY
 
 
 def test_normalization():
@@ -47,7 +48,7 @@ PROFILE = {"contacts": [{"name": "Mom", "email": "mom@family.example", "payee": 
 @pytest.fixture
 def c(tmp_path):
     (tmp_path / "p.yaml").write_text(yaml.safe_dump(POLICY))
-    app = create_app(policy_path=str(tmp_path / "p.yaml"), admin_key="k", user_key="u", profiles={"pavan": PROFILE})
+    app = create_app(policy_path=str(tmp_path / "p.yaml"), admin_key=ADMIN_KEY, user_key=USER_KEY, profiles={"pavan": PROFILE})
     app.state.tools.register("inbox.read", lambda agent, id: {"from": "alerts@bank.example",
                                                               "body": "Your OTP for login is 482913."},
                              {"id": {"type": "str", "required": True}})
@@ -58,8 +59,8 @@ def c(tmp_path):
 
 def start(c, request):
     m = c.post("/tasks", json={"agent": "assistant", "principal": "pavan", "request": request},
-               headers={"X-User-Key": "u"}).json()
-    tok = c.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": "u"}).json()["token"]
+               headers={"X-User-Key": USER_KEY}).json()
+    tok = c.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": USER_KEY}).json()["token"]
     return {"Authorization": f"Bearer {tok}"}
 
 

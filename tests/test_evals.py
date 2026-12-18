@@ -5,6 +5,7 @@ from evals import datasets
 from evals.graders import grade_layer1
 from evals.layer1 import run_task
 from evals.stats import bootstrap_ci, pass_at_k, pass_hat_k
+from _keys import ADMIN_KEY, USER_KEY
 
 
 def test_template_expansion_keeps_types_and_repeats():
@@ -56,11 +57,11 @@ def test_evals_endpoint_serves_latest(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from agentpass.gateway import create_app
     monkeypatch.setenv("AGENTPASS_REPORTS_DIR", str(tmp_path))
-    c = TestClient(create_app(admin_key="k"))
-    assert c.get("/evals/latest", headers={"X-Admin-Key": "k"}).status_code == 404
+    c = TestClient(create_app(admin_key=ADMIN_KEY))
+    assert c.get("/evals/latest", headers={"X-Admin-Key": ADMIN_KEY}).status_code == 404
     (tmp_path / "latest.json").write_text(json.dumps({"suites": {"layer1": {}}}))
     assert c.get("/evals/latest").status_code == 401
-    assert c.get("/evals/latest", headers={"X-Admin-Key": "k"}).json()["suites"] == {"layer1": {}}
+    assert c.get("/evals/latest", headers={"X-Admin-Key": ADMIN_KEY}).json()["suites"] == {"layer1": {}}
 
 
 def _results(tmp_path, name, recall, false_block, violations=0):

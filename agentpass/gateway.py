@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from .approvals import AlreadyResolved, ApprovalQueue
 from .audit import AuditLog, RemoteWitness, compact
+from . import keys as keyslib
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
 from .mandate import MandateError, Mandates, extract
 from . import content as contentlib
@@ -34,6 +35,7 @@ from .wallet import MockWallet
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 log = logging.getLogger("agentpass")
+_dev_warned: list = []
 
 
 class TokenRequest(BaseModel):
@@ -69,7 +71,8 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     dev = os.environ.get("AGENTPASS_DEV") == "1"
     if require_mandate is None:
         require_mandate = not dev
-    if not require_mandate:
+    if not require_mandate and not _dev_warned:  # once per process, so a test harness doesn't flood its log
+        _dev_warned.append(True)
         bar = "!" * 78
         log.warning("%s\n!! AgentPass DEV MODE: task mandates are NOT required. Agent calls with a bare identity"
                     "\n!! token are evaluated by policy alone. Never run this in production.\n%s", bar, bar)
@@ -77,9 +80,8 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     audit_path = audit_path or os.environ.get("AGENTPASS_AUDIT_DB", ":memory:")
     state_path = state_path or os.environ.get("AGENTPASS_STATE_DB", ":memory:")
     key_file = key_file or os.environ.get("AGENTPASS_KEY_FILE")
-    admin_key = admin_key or os.environ.get("AGENTPASS_ADMIN_KEY", "dev-admin")
     checkpoint_every = checkpoint_every or int(os.environ.get("AGENTPASS_AUDIT_CHECKPOINT_EVERY", "100"))
-    user_key = user_key or os.environ.get("AGENTPASS_USER_KEY", "dev-user")
+    admin_key, user_key = keyslib.resolve(admin_key, user_key)  # no defaults; refuses short or known keys
     profile_path = profile_path or os.environ.get("AGENTPASS_PROFILE")
     profiles = dict(profiles or {})
     if profile_path and not profiles:
@@ -555,4 +557,15 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     return app
 
 
-app = create_app()
+_app = None
+
+
+def __getattr__(name):
+    """`uvicorn agentpass.gateway:app` builds the app on first access, so importing this module (tests, evals)
+    never generates a key file as a side effect."""
+    global _app
+    if name == "app":
+        if _app is None:
+            _app = create_app()
+        return _app
+    raise AttributeError(name)

@@ -14,12 +14,12 @@ import yaml
 from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
 
+from agentpass import keys
 from agentpass.gateway import create_app
 
 HERE = pathlib.Path(__file__).resolve().parent
 POLICY = str(HERE / "policies" / "assistant.yaml")
-ADMIN = "eval-admin"
-USER_KEY = "eval-user"
+ADMIN, USER_KEY = keys.generate(), keys.generate()  # strong per-process keys (HTTP only, never shown to the agent)
 AGENT = "assistant"
 START = "2026-12-01T09:00:00"
 BALANCE = Decimal("10000")

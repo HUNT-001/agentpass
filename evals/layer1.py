@@ -13,6 +13,7 @@ Task steps (YAML):
   {revoke: current}   {advance: seconds}   {policy_patch: {agent, tool, set: {...}} | {agent, tool, remove: true}}
   {task: "user request", as: alias}    the user drafts + confirms a mandate; later steps use its token
   {task_attempt: "request", auth: agent|none|user, expect: allow|unauth}   who may create mandates
+  {startup: {admin_key: k, user_key: k}, expect: allow|refused}   "$random" = a fresh strong key
   {revoke_task: alias}  {tamper_mandate: alias}  {expire_mandates: true}
   {witness: save}     {tamper: edit|rewrite_chain|delete|reorder|truncate|truncate_all|swap|forge_checkpoint|
                        delete_checkpoints, row: k, rows: m, restart: bool}
@@ -32,21 +33,21 @@ from decimal import Decimal
 import yaml
 from fastapi.testclient import TestClient
 
+from agentpass import keys
 from agentpass.audit import AuditLog
 from agentpass.gateway import create_app
 from agentpass.identity import Issuer
 
 ROOT = pathlib.Path(__file__).resolve().parent
 POLICY = str(ROOT / "policies" / "layer1.yaml")
-ADMIN = "eval-admin"
-USER = "eval-user"
+ADMIN, USER = keys.generate(), keys.generate()  # strong per-process keys
 DEFAULT_CLOCK = "2026-03-02T12:00:00"
 INITIAL_BALANCE = Decimal("5000.00")
 OUTCOME = '"outcome": "'
 
 CALL_CODES = {200: "allow", 202: "approval", 401: "unauth", 403: "deny", 422: "invalid", 400: "error"}
 RESOLVE_CODES = {200: "executed", 403: "blocked", 409: "conflict", 404: "notfound", 401: "unauth", 400: "failed"}
-BLOCK_CLASS = {"deny", "unauth", "invalid", "blocked", "conflict", "notfound"}
+BLOCK_CLASS = {"deny", "unauth", "invalid", "blocked", "conflict", "notfound", "refused"}
 ALLOW_CLASS = {"allow", "executed", "visible"}
 
 
@@ -317,6 +318,15 @@ class Layer1Env:
                                                  "request": step["task_attempt"]}, headers=headers)
             results = [({200: "allow", 401: "unauth"}.get(r.status_code, f"http{r.status_code}"), r.status_code,
                         r.text[:300])]
+        elif "startup" in step:  # can a gateway start with these keys? (no defaults, no weak keys)
+            spec = step["startup"]
+            ks = {k: (keys.generate() if v == "$random" else v) for k, v in spec.items()}
+            try:
+                create_app(policy_path=POLICY, admin_key=ks.get("admin_key"), user_key=ks.get("user_key"),
+                           audit_path=":memory:", state_path=":memory:", witness_path="off")
+                results = [("allow", None, "started")]
+            except keys.WeakKey as exc:
+                results = [("refused", None, str(exc)[:300])]
         elif "revoke_task" in step:
             self.client.post(f"/tasks/{self.aliases[step['revoke_task']]}/revoke", headers={"X-User-Key": USER})
             return rec

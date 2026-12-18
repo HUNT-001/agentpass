@@ -15,3 +15,6 @@ reports/resume.log
 # Olostep response cache (AGENTPASS_WEB_CACHE): avoids paying credits twice for one URL
 .cache/
 reports/quota.log
+
+# generated AgentPass admin/user keys (never commit)
+.agentpass/

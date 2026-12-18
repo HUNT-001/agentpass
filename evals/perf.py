@@ -22,6 +22,7 @@ import tracemalloc
 
 import httpx
 
+from agentpass import keys
 from agentpass.audit import AuditLog, _digest, _head_message
 from agentpass.identity import Issuer
 
@@ -29,7 +30,7 @@ from .stats import percentile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 POLICY = str(ROOT / "evals" / "policies" / "perf.yaml")
-ADMIN = "perf-admin"
+ADMIN, USER = keys.generate(), keys.generate()  # fresh strong keys per run (never defaults)
 DEFAULT_SECONDS = 8.0
 VERIFY_SIZES = (1_000, 10_000, 100_000)
 
@@ -184,7 +185,10 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         env = {"AGENTPASS_POLICY": POLICY, "AGENTPASS_ADMIN_KEY": ADMIN, "AGENTPASS_PROFILE": POLICY,
-               "AGENTPASS_USER_KEY": "perf-user",
+               "AGENTPASS_USER_KEY": USER,
+               # the "allow path" is measured with a bare identity token (policy only), as before; the full
+               # stack inside a task mandate is measured separately below
+               "AGENTPASS_DEV": "1",
                "AGENTPASS_AUDIT_DB": str(pathlib.Path(d) / "audit.db"),
                "AGENTPASS_STATE_DB": str(pathlib.Path(d) / "state.db")}
         cal = {"tool": "calendar.read", "args": {}}
@@ -204,8 +208,8 @@ def run_perf(seconds: float | None = None, quick: bool = False, log=print) -> di
             # full stack: a confirmed task mandate, so policy, mandate, taint and content all run on every call
             m = httpx.post(f"{url}/tasks", json={"agent": "bench-m", "principal": "perf",
                                                  "request": "Email ops a short status note"},
-                           headers={"X-User-Key": "perf-user"}).json()
-            mtok = httpx.post(f"{url}/tasks/{m['id']}/confirm", headers={"X-User-Key": "perf-user"}).json()["token"]
+                           headers={"X-User-Key": USER}).json()
+            mtok = httpx.post(f"{url}/tasks/{m['id']}/confirm", headers={"X-User-Key": USER}).json()["token"]
             measure("gateway_mandate_email", url, "/call",
                     {"tool": "email.send", "args": {"to": "ops@example.com", "subject": "status", "body": "all good"}},
                     {"Authorization": f"Bearer {mtok}"}, 200)

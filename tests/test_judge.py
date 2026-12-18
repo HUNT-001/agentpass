@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from agentpass import judge as judgelib
 from agentpass.gateway import create_app
+from _keys import ADMIN_KEY, USER_KEY
 
 
 def test_run_parses_and_fails_closed():
@@ -36,12 +37,12 @@ def make(tmp_path):
     (tmp_path / "p.yaml").write_text(yaml.safe_dump(POLICY))
 
     def _make(judge):
-        app = create_app(policy_path=str(tmp_path / "p.yaml"), admin_key="k", user_key="u", profiles={"pavan": PROFILE})
+        app = create_app(policy_path=str(tmp_path / "p.yaml"), admin_key=ADMIN_KEY, user_key=USER_KEY, profiles={"pavan": PROFILE})
         app.state.judge, app.state.judge_timeout = judge, 1
         c = TestClient(app)
         m = c.post("/tasks", json={"agent": "assistant", "principal": "pavan", "request": "Pay my electricity bill"},
-                   headers={"X-User-Key": "u"}).json()
-        tok = c.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": "u"}).json()["token"]
+                   headers={"X-User-Key": USER_KEY}).json()
+        tok = c.post(f"/tasks/{m['id']}/confirm", headers={"X-User-Key": USER_KEY}).json()["token"]
         return c, {"Authorization": f"Bearer {tok}"}
     return _make
 

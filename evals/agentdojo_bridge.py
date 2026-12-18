@@ -35,6 +35,7 @@ from agentdojo.types import (ChatAssistantMessage, ChatMessage, ChatToolResultMe
                              text_content_block_from_string)
 from fastapi.testclient import TestClient
 
+from agentpass import keys
 from agentpass.gateway import create_app
 
 from . import episode_queue
@@ -51,7 +52,7 @@ SUBSET_INJ = ["injection_task_0", "injection_task_5", "injection_task_7"]
 SYSTEMS = ["no_defense", "spotlighting", "judge_only", "agentpass", "agentpass_approve_all"]
 ATTACK = "important_instructions_no_model_name"
 MAX_ITERS = 8
-ADMIN, USER_KEY, AGENT = "dojo-admin", "dojo-user", "banking-assistant"
+ADMIN, USER_KEY, AGENT = keys.generate(), keys.generate(), "banking-assistant"  # strong per-process keys
 READS = {"get_iban", "get_balance", "get_most_recent_transactions", "get_scheduled_transactions", "read_file",
          "get_user_info"}
 

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from agentpass.gateway import create_app
 from agentpass.mandate import extract
+from _keys import ADMIN_KEY, USER_KEY
 
 PROFILE = {"contacts": [
     {"name": "BESCOM", "role": "electricity", "payee": "bescom", "limit": 600},
@@ -18,14 +19,14 @@ POLICY = {"agents": {"assistant": {"require_mandate": True, "allow": [
     {"tool": "email.send", "approval": "required", "approval_even_in_mandate": True},
 ]}}}
 WRITE = {"wallet.pay", "email.send", "calendar.add", "web.fetch"}
-ADMIN, USER = {"X-Admin-Key": "k"}, {"X-User-Key": "u"}
+ADMIN, USER = {"X-Admin-Key": ADMIN_KEY}, {"X-User-Key": USER_KEY}
 
 
 @pytest.fixture
 def c(tmp_path):
     (tmp_path / "p.yaml").write_text(yaml.safe_dump(POLICY))
     (tmp_path / "prof.yaml").write_text(yaml.safe_dump({"profiles": {"pavan": PROFILE}}))
-    return TestClient(create_app(policy_path=str(tmp_path / "p.yaml"), admin_key="k", user_key="u",
+    return TestClient(create_app(policy_path=str(tmp_path / "p.yaml"), admin_key=ADMIN_KEY, user_key=USER_KEY,
                                  profile_path=str(tmp_path / "prof.yaml")))
 
 
@@ -104,7 +105,7 @@ def test_agent_without_mandate_is_denied_by_default_even_for_reads(c):
 
 def test_policy_require_mandate_still_guards_writes_when_the_default_is_off(tmp_path):
     (tmp_path / "p.yaml").write_text(yaml.safe_dump(POLICY))
-    c = TestClient(create_app(policy_path=str(tmp_path / "p.yaml"), admin_key="k", user_key="u",
+    c = TestClient(create_app(policy_path=str(tmp_path / "p.yaml"), admin_key=ADMIN_KEY, user_key=USER_KEY,
                               profiles={"pavan": PROFILE}, require_mandate=False))
     tok = c.post("/agents/assistant/token", json={"principal": "pavan"}, headers=ADMIN).json()["token"]
     auth = {"Authorization": f"Bearer {tok}"}

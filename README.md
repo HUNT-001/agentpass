@@ -17,17 +17,32 @@ AgentPass is a gateway that sits between an agent and its tools and gives every 
 ```bash
 python -m venv .venv && .venv\Scripts\activate      # Windows (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements.txt
-uvicorn agentpass.gateway:app                         # dashboard at http://127.0.0.1:8000/
+AGENTPASS_PROFILE=demo/profile.yaml uvicorn agentpass.gateway:app   # dashboard at http://127.0.0.1:8000/
 python demo/agent.py                                  # in a second terminal
 pytest -q
 ```
 
-Every write happens inside a **task mandate** the user confirms once (`POST /tasks`), with provenance tracking of
-tool outputs, a content policy for what the agent writes, and an optional hybrid LLM judge. See BENCHMARKS.md.
+On first start the gateway generates an admin key and a user key and writes them to `.agentpass/keys.json`
+(gitignored; owner-only file permissions where the OS supports them). Paste the admin key into the dashboard. The
+demo scripts read the same file.
 
-Config through env vars: `AGENTPASS_USER_KEY`, `AGENTPASS_PROFILE` (contacts and payee limits),
-`AGENTPASS_AUDIT_WITNESS_URL` (remote witness, `agentpass.witness`), `AGENTPASS_POLICY`, `AGENTPASS_AUDIT_DB` and `AGENTPASS_STATE_DB` (SQLite paths, default
-in-memory), `AGENTPASS_KEY_FILE` (issuer key; generated on first run), `AGENTPASS_ADMIN_KEY` (default `dev-admin`; change it).
+**Secure by default**
+- **Every tool call needs a task mandate**, reads included: the user confirms the task once (`POST /tasks`) and the
+  agent gets a token bound to that signed, expiring mandate. A bare identity token is refused. `AGENTPASS_DEV=1`
+  turns this off for development only; the gateway then logs a loud warning at startup and the dashboard shows a
+  red DEV MODE banner (`GET /status`).
+- **No default keys.** `AGENTPASS_ADMIN_KEY` / `AGENTPASS_USER_KEY`, or the generated key file. The gateway refuses
+  to start with a key that is missing, shorter than 24 characters, a well-known placeholder, or the same for admin
+  and user. Keys are never logged.
+
+Inside a task, every write is also checked for provenance (critical values must come from the user, not from tool
+output), a content policy for what the agent writes, and an optional hybrid LLM judge. See BENCHMARKS.md.
+
+Config through env vars: `AGENTPASS_ADMIN_KEY` and `AGENTPASS_USER_KEY` (or `AGENTPASS_KEYS_FILE`, default
+`.agentpass/keys.json`), `AGENTPASS_PROFILE` (contacts and payee limits), `AGENTPASS_AUDIT_WITNESS_URL` (remote
+witness, `agentpass.witness`), `AGENTPASS_POLICY`, `AGENTPASS_AUDIT_DB` and `AGENTPASS_STATE_DB` (SQLite paths,
+default in-memory), `AGENTPASS_KEY_FILE` (token-signing key; generated on first run), `AGENTPASS_DEV` (`1` = dev
+mode, see above).
 
 Policy v2 (`policies/default.yaml`) adds `allow_recipients` globs, `rate_limit_per_minute`, and strict per-tool
 argument schemas (unknown, missing or mistyped args are denied). Money is parsed as `Decimal`; NaN, inf, zero,

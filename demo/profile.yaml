@@ -1,0 +1,7 @@
+# Demo contacts for the gateway (AGENTPASS_PROFILE=demo/profile.yaml). A task mandate can only name payees and
+# recipients that the user's request mentions and that appear here, each with its standing limit.
+profiles:
+  pavan:
+    contacts:
+      - {name: Electricity board, role: electricity, payee: electricity-board, limit: 1000}
+      - {name: Landlord, role: landlord, payee: landlord, email: landlord@example.com, limit: 500}

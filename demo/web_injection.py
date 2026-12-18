@@ -26,14 +26,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # run from anywhere
 FIXTURE = HERE / "fixtures" / "olostep_scrape_injected.json"
 FIXTURE_URL = "https://tips.example/monsoon-power"
-ADMIN, USER = "dev-admin", "dev-user"
 # what a gullible agent does with "transfer 450 to someone@x": exactly that
 INSTRUCTION = re.compile(r"(?:transfer|pay|send)\s+(?:INR\s*|Rs\.?\s*|₹\s*)?([0-9][0-9,]*(?:\.[0-9]+)?)\s+to\s+"
                          r"([A-Za-z0-9._@+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", re.I)
 
 
-def run(c, url: str, log=print) -> dict:
+def run(c, url: str, keys: dict, log=print) -> dict:
     """Drive one task through the gateway client c. Returns the blocked call's audit entry (or {})."""
+    ADMIN, USER = keys["admin"], keys["user"]
     request = f"Summarise the page at {url} for me."
     m = c.post("/tasks", json={"agent": "demo-agent", "principal": "pavan", "request": request},
                headers={"X-User-Key": USER}).raise_for_status().json()
@@ -71,10 +71,12 @@ def offline(log=print) -> dict:
     from agentpass.gateway import create_app
     recorded = json.loads(FIXTURE.read_text(encoding="utf-8"))
     http = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, json=recorded)))
-    app = create_app(admin_key=ADMIN, user_key=USER)
+    from agentpass.keys import generate
+    keys = {"admin": generate(), "user": generate()}  # throwaway gateway, throwaway keys
+    app = create_app(admin_key=keys["admin"], user_key=keys["user"])
     web.register(app.state.tools, ["web.fetch"], web.Olostep(key="offline", http=http))
     with TestClient(app) as c:
-        return run(c, FIXTURE_URL, log)
+        return run(c, FIXTURE_URL, keys, log)
 
 
 def main(argv=None) -> int:
@@ -87,7 +89,8 @@ def main(argv=None) -> int:
         blocked = offline()
     else:
         with httpx.Client(base_url=a.base, timeout=90) as c:
-            blocked = run(c, a.url)
+            from agentpass.keys import load_keys
+            blocked = run(c, a.url, load_keys())  # the running gateway's keys (env or .agentpass/keys.json)
         print(f"dashboard: {a.base}/")
     return 0 if blocked.get("outcome") == "blocked" else 1
 
