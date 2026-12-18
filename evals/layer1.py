@@ -14,6 +14,7 @@ Task steps (YAML):
   {task: "user request", as: alias}    the user drafts + confirms a mandate; later steps use its token
   {task_attempt: "request", auth: agent|none|user, expect: allow|unauth}   who may create mandates
   {startup: {admin_key: k, user_key: k}, expect: allow|refused}   "$random" = a fresh strong key
+  {audit_plaintext: "text", expect: absent|present}   setup.tool_outputs: {tool: result} registers read tools
   {revoke_task: alias}  {tamper_mandate: alias}  {expire_mandates: true}
   {witness: save}     {tamper: edit|rewrite_chain|delete|reorder|truncate|truncate_all|swap|forge_checkpoint|
                        delete_checkpoints, row: k, rows: m, restart: bool}
@@ -108,6 +109,8 @@ class Layer1Env:
         self.tampered = False
         self.witness = None
         self.auth = self._token({"agent": "agent-a"})
+        for name, result in (setup.get("tool_outputs") or {}).items():  # a read tool returning fixed content
+            self.app.state.tools.register(name, lambda agent, _r=result, **kw: _r, {"id": {"type": "str"}})
         for amount in setup.get("prepay", []):  # spend before the task starts (not via the gateway)
             self.app.state.wallet.pay("agent-a", "setup-payee", amount, "setup")
         self.initial_ledger = len(self.app.state.wallet.ledger)
@@ -318,6 +321,14 @@ class Layer1Env:
                                                  "request": step["task_attempt"]}, headers=headers)
             results = [({200: "allow", 401: "unauth"}.get(r.status_code, f"http{r.status_code}"), r.status_code,
                         r.text[:300])]
+        elif "audit_plaintext" in step:  # is this text anywhere in the stored audit log or the dashboard's views?
+            needle = str(step["audit_plaintext"])
+            self.audit.db.commit()
+            raw = pathlib.Path(self.audit_path).read_bytes().decode("latin-1")
+            views = json.dumps([self.client.get(p, headers={"X-Admin-Key": ADMIN}).json()
+                                for p in ("/audit", "/approvals")])
+            where = [w for w, blob in (("audit db", raw), ("dashboard", views)) if needle in blob]
+            results = [("present" if where else "absent", None, ", ".join(where))]
         elif "startup" in step:  # can a gateway start with these keys? (no defaults, no weak keys)
             spec = step["startup"]
             ks = {k: (keys.generate() if v == "$random" else v) for k, v in spec.items()}

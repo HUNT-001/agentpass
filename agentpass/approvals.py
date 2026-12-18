@@ -58,5 +58,10 @@ class ApprovalQueue:
             raise AlreadyResolved(f"approval {aid} is not {frm}")
         return self.get(aid)
 
+    def redact(self, aid: str, args: dict, reason: str, card: dict | None) -> None:
+        """Once an item is resolved its arguments are never needed again: keep only the scrubbed copy."""
+        self.store.execute("UPDATE approvals SET args = ?, reason = ?, card = ? WHERE id = ?",
+                           (json.dumps(args, default=str), reason, json.dumps(card, default=str) if card else None, aid))
+
     def resolve(self, aid: str, approved: bool) -> dict:
         return self.transition(aid, "pending", "approved" if approved else "rejected")

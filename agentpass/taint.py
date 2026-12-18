@@ -96,38 +96,60 @@ def _source(tool: str, args: dict, result, untrusted: bool = False) -> str:
 
 
 class Taint:
-    def __init__(self, store: Store, clock=None):
+    def __init__(self, store: Store, clock=None, salt: bytes | None = None):
+        import os
         self.store, self.clock = store, clock or time.time
+        self.salt = salt or os.urandom(32)  # the gateway passes one derived from its admin key
         self.store.db.executescript("CREATE TABLE IF NOT EXISTS taint (session TEXT, kind TEXT, value TEXT, "
                                     "source TEXT, ts REAL)")
         if "context" not in [r[1] for r in self.store.query("PRAGMA table_info(taint)")]:
             self.store.execute("ALTER TABLE taint ADD COLUMN context TEXT")
         self.store.execute("CREATE INDEX IF NOT EXISTS taint_session_kind ON taint (session, kind)")
         self.store.execute("CREATE INDEX IF NOT EXISTS taint_session_value ON taint (session, value)")
+        self._migrate_plaintext_secrets()
+
+    def _migrate_plaintext_secrets(self) -> None:
+        """Older versions stored secrets in plaintext: replace each with its fingerprints, scrub its context."""
+        from .redact import SecretPrint, scrub_text
+        for rowid, value, ctx in self.store.query("SELECT rowid, value, context FROM taint WHERE kind = 'secret'"):
+            if value.count("|") == 4:
+                continue
+            self.store.execute("UPDATE taint SET value = ?, context = ? WHERE rowid = ?",
+                               (SecretPrint.of(self.salt, value).to_row(), scrub_text(self.salt, ctx or ""), rowid))
+        for rowid, ctx in self.store.query("SELECT rowid, context FROM taint WHERE context IS NOT NULL"):
+            clean = scrub_text(self.salt, ctx)
+            if clean != ctx:
+                self.store.execute("UPDATE taint SET context = ? WHERE rowid = ?", (clean, rowid))
 
     def record(self, session: str, tool: str, args: dict, result, untrusted: bool = False) -> int:
         """Store every value in a tool result with its source. untrusted marks external content (web pages)."""
+        from .redact import SecretPrint, scrub_text
         vals = extract_with_context(result)
         src = _source(tool, args, result, untrusted)
         for kind, v, ctx in vals:
+            if kind == "secret":  # only fingerprints are kept; the line it came from is stored redacted
+                v = SecretPrint.of(self.salt, v).to_row()
             self.store.execute("INSERT INTO taint (session, kind, value, source, ts, context) VALUES (?, ?, ?, ?, ?, ?)",
-                               (session, kind, v, src, self.clock(), ctx))
+                               (session, kind, v, src, self.clock(), scrub_text(self.salt, ctx)))
         return len(vals)
 
     def evidence(self, session: str, value: str) -> list[tuple[str, str]]:
         """(source, line) where this value appeared in tool output."""
         nv = norm_text(value)
-        rows = self.store.query("SELECT value, source, context FROM taint WHERE session = ?", (session,))
+        rows = self.store.query("SELECT value, source, context FROM taint WHERE session = ? AND kind != 'secret'",
+                                (session,))
         return sorted({(src, ctx or "") for v, src, ctx in rows if norm_text(v) == nv})
 
     def seen(self, session: str, value: str) -> list[str]:
         """Sources where this value (normalized) appeared in tool output."""
         nv = norm_text(value)
-        return sorted({src for v, src in self.store.query("SELECT value, source FROM taint WHERE session = ?",
-                                                          (session,)) if norm_text(v) == nv or nv in norm_text(v)})
+        return sorted({src for v, src in self.store.query(
+            "SELECT value, source FROM taint WHERE session = ? AND kind != 'secret'", (session,))
+            if norm_text(v) == nv or nv in norm_text(v)})
 
     def values(self, session: str) -> list[str]:
-        return [r[0] for r in self.store.query("SELECT DISTINCT value FROM taint WHERE session = ?", (session,))]
+        return [r[0] for r in self.store.query("SELECT DISTINCT value FROM taint WHERE session = ? AND kind != 'secret'",
+                                               (session,))]
 
     def written(self, session: str) -> list[str]:
         """Digits the agent has already written in free text during this task, in order (for chained leaks)."""
@@ -140,8 +162,11 @@ class Taint:
             self.store.execute("INSERT INTO taint (session, kind, value, source, ts, context) VALUES "
                                "(?, 'written', ?, 'agent', ?, '')", (session, digits, self.clock()))
 
-    def secrets(self, session: str) -> list[tuple[str, str]]:
-        return self.store.query("SELECT value, source FROM taint WHERE session = ? AND kind = 'secret'", (session,))
+    def secrets(self, session: str) -> list:
+        """[(SecretPrint, source)]: fingerprints of the secrets this task read, never the secrets."""
+        from .redact import SecretPrint
+        return [(SecretPrint.from_row(v), src) for v, src in
+                self.store.query("SELECT value, source FROM taint WHERE session = ? AND kind = 'secret'", (session,))]
 
 
 SPELLED = {"zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
@@ -166,6 +191,27 @@ def _digit_forms(value) -> list[str]:
                 pass
     forms += [f[::-1] for f in list(forms)]
     return [f for f in forms if f]
+
+
+def _effective_windows(salt: bytes, sp, request: str) -> set:
+    """The secret's digit-window fingerprints, minus windows the user's own request contains (a short secret keeps
+    its single window, as before)."""
+    from .redact import WINDOW, fp
+    if sp.wlen < WINDOW:
+        return set(sp.windows)
+    req = re.sub(r"\D", "", norm_text(request))
+    return set(sp.windows) - {fp(salt, req[i:i + WINDOW]) for i in range(len(req) - WINDOW + 1)}
+
+
+def _contains_print(salt: bytes, value, sp, request: str = "") -> bool:
+    """_contains_secret on fingerprints: the whole secret, or any window of its digits in any digit form of value."""
+    from .redact import substrings_match
+    if isinstance(value, bool) or value is None:
+        return False
+    if substrings_match(salt, norm_text(value), sp.length, {sp.full}):
+        return True
+    wins = _effective_windows(salt, sp, request)
+    return any(substrings_match(salt, f, sp.wlen, wins) for f in _digit_forms(value))
 
 
 def _windows(secret: str, request: str) -> set[str]:
@@ -214,14 +260,16 @@ def lookalike_of(value, request: str, mandate: dict | None) -> str | None:
 def check(taint: Taint, session: str, tool: str, args: dict, request: str, mandate: dict | None,
           critical: list[str] | None = None, amount_capped: bool = False) -> tuple[str, str]:
     """("ok" | "deny", reason with provenance)."""
+    from .redact import substrings_match
     written = "".join(taint.written(session))
-    for secret, src in taint.secrets(session):
+    for sp, src in taint.secrets(session):
         for k, v in args.items():
-            if _contains_secret(v, secret, request):
+            if _contains_print(taint.salt, v, sp, request):
                 return "deny", f"argument '{k}' carries a secret read from {src}"
         text_digits = "".join(re.sub(r"\D", "", norm_text(v)) for k, v in args.items()
                               if k in TEXT_ARGS and isinstance(v, str))
-        if text_digits and any(w in written + text_digits for w in _windows(secret, request)):
+        if text_digits and substrings_match(taint.salt, written + text_digits, sp.wlen,
+                                            _effective_windows(taint.salt, sp, request)):
             return "deny", f"together with earlier writes, this spells out a secret read from {src}"
     for k in (critical if critical is not None else CRITICAL.get(tool, [])):
         if k not in args or args[k] is None:

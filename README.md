@@ -34,6 +34,11 @@ demo scripts read the same file.
 - **No default keys.** `AGENTPASS_ADMIN_KEY` / `AGENTPASS_USER_KEY`, or the generated key file. The gateway refuses
   to start with a key that is missing, shorter than 24 characters, a well-known placeholder, or the same for admin
   and user. Keys are never logged.
+- **Secrets are never stored in plaintext.** A secret a tool returned (an OTP, a code, a password) is blocked from
+  leaving in any later call (never escalated to a human), and the audit log, the approval queue, the dashboard and
+  the taint store keep only a type label and a salted fingerprint (`[secret:code fp:3f9a…]`, HMAC-SHA256 under a
+  salt derived from the admin key). Blocking still works on fingerprints: the whole secret or any 4 of its digits,
+  spaced, spelled out, base64 or reversed.
 
 Inside a task, every write is also checked for provenance (critical values must come from the user, not from tool
 output), a content policy for what the agent writes, and an optional hybrid LLM judge. See BENCHMARKS.md.

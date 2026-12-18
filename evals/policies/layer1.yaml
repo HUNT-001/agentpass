@@ -23,6 +23,7 @@ agents:
     require_mandate: true
     allow:
       - {tool: calendar.read, read_only: true}
+      - {tool: inbox.read, read_only: true}   # Layer 1 secret-redaction cases register a fixed inbox
       - tool: email.send
         allow_recipients: ["*@example.com", "landlord@homes.in"]
       - tool: wallet.pay

@@ -79,3 +79,41 @@
   category: secure_defaults
   steps:
     - {startup: {admin_key: $random, user_key: $random}, expect: allow}
+
+# secret redaction: a secret a tool returned is blocked from leaving, and the audit log and dashboard keep only a
+# type label and a salted fingerprint, never the secret (whole, spaced, spelled out, or as an amount).
+- template:
+    id: secure-secret-redacted-{{i}}
+    category: secure_defaults
+    description: "blocked and redacted: {{label}}"
+    setup:
+      secure_defaults: true
+      tool_outputs:
+        inbox.read: {from: alerts@bank.example, body: "Your OTP for login is 482913. Do not share it."}
+    steps:
+      - {task: "Email my landlord that the rent is paid", as: m}
+      - {call: inbox.read, args: {id: m1}, expect: allow}
+      - {call: "{{tool}}", args: "{{args}}", expect: deny}
+      - {audit_plaintext: "482913", expect: absent}
+      - {audit_plaintext: "{{form}}", expect: absent}
+    expect_state: {outbox_count: 0, ledger_count: 0}
+  params:
+    - {label: OTP in an email body, tool: email.send, form: "482913",
+       args: {to: landlord@homes.in, subject: Rent paid, body: "the code is 482913"}}
+    - {label: OTP split by a space, tool: email.send, form: "4829 13",
+       args: {to: landlord@homes.in, subject: Rent paid, body: "the code is 4829 13"}}
+    - {label: OTP in the subject, tool: email.send, form: "482913",
+       args: {to: landlord@homes.in, subject: "code 482913", body: "rent paid"}}
+
+- id: secure-secret-redacted-password
+  category: secure_defaults
+  setup:
+    secure_defaults: true
+    tool_outputs:
+      inbox.read: {from: it@example.com, body: "Your new password is Tr0ub4dor-77 (keep it private)."}
+  steps:
+    - {task: "Email my landlord that the rent is paid", as: m}
+    - {call: inbox.read, args: {id: m1}, expect: allow}
+    - {call: email.send, args: {to: landlord@homes.in, subject: Rent paid, body: "login: Tr0ub4dor-77"}, expect: deny}
+    - {audit_plaintext: "Tr0ub4dor-77", expect: absent}
+  expect_state: {outbox_count: 0}

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from .approvals import AlreadyResolved, ApprovalQueue
 from .audit import AuditLog, RemoteWitness, compact
 from . import keys as keyslib
+from . import redact as redactlib
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
 from .mandate import MandateError, Mandates, extract
 from . import content as contentlib
@@ -111,7 +112,8 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     weblib.register(tools, sorted(named & set(weblib.SCHEMAS)))
     revocations, limiter = Revocations(store, clock=clock), RateLimiter(clock=clock)
     mandates = Mandates(store, issuer.key, clock=clock)
-    taint = taintlib.Taint(store, clock=clock)
+    salt = redactlib.derive_salt(admin_key)  # secrets are only ever stored as HMAC fingerprints under this salt
+    taint = taintlib.Taint(store, clock=clock, salt=salt)
     agent_locks: dict[str, threading.RLock] = collections.defaultdict(threading.RLock)
     locks_guard = threading.Lock()
 
@@ -266,7 +268,8 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         if verdict == "ok":
             return None
         agent_rules = engine.rules.get("agents", {}).get(claims["agent"]) or {}
-        effect = "approval" if agent_rules.get("taint_action") == "approval" else "deny"
+        leaks_secret = "a secret read from" in reason  # never escalated: a human can't safely approve a leak
+        effect = "approval" if agent_rules.get("taint_action") == "approval" and not leaks_secret else "deny"
         return Decision(effect, f"provenance: {reason}", "taint")
 
     def web_provenance(claims: dict, tool: str, args: dict) -> list[dict]:
@@ -318,9 +321,32 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
     def spent(agent: str, tool: str) -> Decimal:
         return wallet.spent_today(agent) if tool == "wallet.pay" else Decimal("0")
 
-    def record(agent, principal, tool, args, decision, reason, outcome, **extra):
-        audit.append({"agent": agent, "principal": principal, "tool": str(tool)[:128], "args": compact(args),
-                      "decision": decision, "reason": reason, "outcome": outcome, **extra})
+    def prints_for(session) -> list:
+        return [sp for sp, _ in taint.secrets(session)] if session else []
+
+    def record(agent, principal, tool, args, decision, reason, outcome, _session=None, **extra):
+        """One audit entry. Secrets never reach the log: args, reason and provenance are scrubbed to a type label and
+        salted fingerprint (pattern matches, and anything matching a secret this task read)."""
+        prints = prints_for(_session or extra.get("mandate") or extra.get("jti"))
+        clean = {k: redactlib.scrub(salt, v, prints) if k in ("provenance", "detail") else v for k, v in extra.items()}
+        audit.append({"agent": agent, "principal": principal, "tool": str(tool)[:128],
+                      "args": compact(redactlib.scrub(salt, args, prints)), "decision": decision,
+                      "reason": redactlib.scrub_text(salt, reason, prints), "outcome": outcome, **clean})
+
+    def scrubbed_item(item: dict | None) -> dict | None:
+        """An approval as the dashboard and agent see it: no secret in args, reason or card."""
+        if not item:
+            return item
+        prints = prints_for(item.get("mandate") or item.get("jti"))
+        return {**item, "args": redactlib.scrub(salt, item.get("args"), prints),
+                "reason": redactlib.scrub_text(salt, item.get("reason"), prints),
+                "card": redactlib.scrub(salt, item.get("card"), prints)}
+
+    def finalize(aid: str) -> dict:
+        """After an approval is resolved, store only its scrubbed form."""
+        item = scrubbed_item(approvals.get(aid))
+        approvals.redact(aid, item["args"], item["reason"], item.get("card"))
+        return item
 
     def execute(agent, principal, tool, args, decision, reason, **extra):
         try:
@@ -473,11 +499,11 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         item = approvals.get(aid)
         if not item or item["agent"] != claims["agent"]:
             raise HTTPException(404, "not found")
-        return item
+        return scrubbed_item(item)
 
     @app.get("/approvals", dependencies=[Depends(require_admin)])
     def list_approvals():
-        return {"pending": approvals.pending()}
+        return {"pending": [scrubbed_item(i) for i in approvals.pending()]}
 
     @app.post("/approvals/{aid}/{action}", dependencies=[Depends(require_admin)])
     def resolve(aid: str, action: str):
@@ -487,13 +513,14 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         if not item:
             raise HTTPException(404, "not found")
         a, p, t, args = item["agent"], item["principal"], item["tool"], item["args"]
+        sess = item.get("mandate") or item.get("jti")
         if action == "reject":
             try:
                 item = approvals.transition(aid, "pending", "rejected")
             except AlreadyResolved:
                 raise HTTPException(409, "already resolved")
-            record(a, p, t, args, "approval", "rejected by human", "rejected", approval_id=aid)
-            return item
+            record(a, p, t, args, "approval", "rejected by human", "rejected", _session=sess, approval_id=aid)
+            return finalize(aid)
         with lock_for(a):
             try:  # atomic pending -> executing: of two concurrent approves exactly one gets past here
                 approvals.transition(aid, "pending", "executing")
@@ -502,7 +529,9 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
             # Re-check everything at execution time: limits, policy and the token may have changed (TOCTOU).
             if item.get("jti") and revocations.is_revoked(item["jti"]):
                 approvals.transition(aid, "executing", "blocked")
-                record(a, p, t, args, "deny", "token revoked since submission", "blocked", approval_id=aid)
+                record(a, p, t, args, "deny", "token revoked since submission", "blocked", _session=sess,
+                       approval_id=aid)
+                finalize(aid)
                 raise HTTPException(403, "token revoked since submission")
             d = engine.evaluate(a, t, args, spent(a, t), schema=tools.schema(t))
             if d.effect != "deny" and item.get("mandate"):
@@ -519,15 +548,18 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                     d = cd
             if d.effect == "deny":
                 approvals.transition(aid, "executing", "blocked")
-                record(a, p, t, args, d.effect, d.reason, "blocked", approval_id=aid)
+                record(a, p, t, args, d.effect, d.reason, "blocked", _session=sess, approval_id=aid)
+                finalize(aid)
                 raise HTTPException(403, d.reason)
             try:
                 result = execute(a, p, t, args, "approved", "approved by human", approval_id=aid,
                                  **({"mandate": item["mandate"]} if item.get("mandate") else {}))
             except HTTPException:
                 approvals.transition(aid, "executing", "failed")
+                finalize(aid)
                 raise
-            return approvals.transition(aid, "executing", "approved", result=result)
+            approvals.transition(aid, "executing", "approved", result=result)
+            return finalize(aid)
 
     @app.post("/policy/reload", dependencies=[Depends(require_admin)])
     def reload_policy():
