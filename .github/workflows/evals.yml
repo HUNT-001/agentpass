@@ -22,6 +22,8 @@ jobs:
         run: >-
           python -m evals run --suite layer1,layer2,perf --agent scripted --k 3
           --baselines no_guard,agentpass,agentpass_approve_all --perf-quick --perf-seconds 3 --out ci-reports
+      - name: BENCHMARKS.md agrees with the committed per-episode results
+        run: python -m evals verify-benchmarks
       - name: Gate (safety violations, ASR / adaptive ASR / approve-all ASR, >5 point regressions)
         run: python -m evals check ci-reports --baseline reports/baseline.json
       - if: always()

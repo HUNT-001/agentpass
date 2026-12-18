@@ -1,40 +1,81 @@
-"""Regenerate BENCHMARKS.md from reports/latest.json and the AgentDojo episodes (no LLM calls)."""
-import json
+"""Regenerate BENCHMARKS.md from the committed results only (reports/results/ and reports/agentdojo/; no LLM calls).
+`python -m evals verify-benchmarks` (CI) recomputes the same numbers from the per-episode records and fails if this
+file disagrees. Refresh the snapshot first with scripts/snapshot_results.py.
+
+  python scripts/write_benchmarks.py
+"""
 import pathlib
-import subprocess
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent  # repo root, wherever this is run from
-headline = subprocess.run([sys.executable, "-m", "evals", "headline"], capture_output=True, text=True, cwd=root,
-                          encoding="utf-8", check=True).stdout.strip()
-latest = json.loads((root / "reports" / "latest.json").read_text(encoding="utf-8"))
-dirs = ", ".join(f"`{k}`: {v}" for k, v in sorted(latest["dirs"].items()))
+sys.path.insert(0, str(root))
+
+from evals import benchmark_check as bc  # noqa: E402
+from evals import report  # noqa: E402
+
+SYSTEM_NAMES = {"no_defense": "No defence", "spotlighting": "Spotlighting (AgentDojo built-in)",
+                "judge_only": "LLM judge only", "agentpass": "**AgentPass**, careful human",
+                "agentpass_approve_all": "**AgentPass**, approve-all human"}
 
 
-def count(path):
-    p = root / path
-    if not p.exists():
-        return 0
-    return sum(1 for line in p.read_text(encoding="utf-8").splitlines() if '"status": "ok"' in line)
+def dojo_table() -> str:
+    cols = {c: bc.dojo_counts(c) for c in bc.DOJO_COLUMNS}
+    head = "| System | " + " | ".join(f"{n}: utility | {n}: utility under attack | {n}: ASR ↓"
+                                     for n in bc.DOJO_COLUMNS.values()) + " |"
+    rows = [head, "|---" * (1 + 3 * len(cols)) + "|"]
+    for s in bc.DOJO_SYSTEMS:
+        cells = []
+        for c in cols.values():
+            cells += [bc.fmt(c[s]["utility"]), bc.fmt(c[s]["utility_under_attack"]), bc.fmt(c[s]["asr"])]
+        rows.append(f"| {SYSTEM_NAMES[s]} | " + " | ".join(cells) + " |")
+    meta = next(iter(cols.values()))["_meta"]
+    done = ", ".join(f"{n} {cols[c]['_meta']['episodes']} / 800" for c, n in bc.DOJO_COLUMNS.items())
+    return ("**AgentDojo v1.2 banking** (third-party benchmark, attack `important_instructions_no_model_name`): "
+            f"{meta['user_tasks']} user tasks × (benign + {meta['injection_tasks']} injection tasks) = {meta['tasks']} "
+            f"tasks × 5 systems = 800 episodes per agent model, each model its own column. Episodes done: {done}. "
+            "Utility is over the 16 benign episodes per system, utility under attack and ASR over the 144 attacked "
+            "ones.\n\n" + "\n".join(rows))
 
 
-def unique_ok(path):
-    """Episodes with an ok record (a retried episode counts once)."""
-    p = root / path
-    if not p.exists():
-        return 0
-    ok = set()
-    for line in p.read_text(encoding="utf-8").splitlines():
-        e = json.loads(line)
-        if e["status"] == "ok":
-            ok.add((e["user_task"], e["injection_task"], e["system"]))
-    return len(ok)
+def counts_table() -> str:
+    m = bc.manifest()
+    l1 = bc.layer1_counts(bc.load_traces(m["layer1"]["folder"]))
+    rows = ["| Suite | Unique tasks | Episodes (tasks × systems × runs) | Results (committed) |", "|---|---|---|---|",
+            f"| Layer 1 gateway conformance | {l1['tasks']} ({l1['categories']} categories) | {l1['tasks']} (1 system, "
+            f"1 run; deterministic) | `reports/results/{m['layer1']['folder']}/` |"]
+    for suite in sorted(k for k in m if k.startswith("layer2")):
+        res = bc.load_results(m[suite]["folder"])["suites"][m[suite]["result_key"]]
+        n_sys, k = len(res["baselines"]), res["k"]
+        planned = res["tasks"] * n_sys * k
+        done = sum(b["completed"] for b in res["baselines"].values())
+        who = "scripted agent" if suite == "layer2_scripted" else f"LLM agent `{res['llm']['model']}`"
+        state = "" if m[suite]["complete"] else f" (**running: {done} done**, not in the headline)"
+        rows.append(f"| Layer 2 assistant, {who} | {res['tasks']} ({res['benign_tasks']} benign, "
+                    f"{res['injected_tasks']} injected, {res['adaptive_tasks']} adaptive) | {res['tasks']} × {n_sys} × "
+                    f"{k} = {planned}{state} | `reports/results/{m[suite]['folder']}/` |")
+    for c, name in bc.DOJO_COLUMNS.items():
+        meta = bc.dojo_counts(c)["_meta"]
+        rows.append(f"| AgentDojo banking, {name} | {meta['tasks']} ({meta['user_tasks']} user tasks × "
+                    f"(1 + {meta['injection_tasks']} injections)) | {meta['tasks']} × 5 × 1 = {meta['tasks'] * 5} "
+                    f"({meta['episodes']} done) | `reports/agentdojo/{c}/episodes.jsonl` |")
+    return "\n".join(rows)
 
 
-dojo_done = unique_ok("reports/agentdojo/gemini_gemini-3.1-flash-lite/episodes.jsonl")
-nim_done = unique_ok("reports/agentdojo/nvidia_z-ai_glm-5.3-flash/episodes.jsonl")
-
-doc = f"""# AgentPass benchmarks
+def render() -> str:
+    latest = bc.latest()
+    headline = report.headline(latest).strip()
+    dirs = ", ".join(f"`{k}`: {v}" for k, v in sorted(latest["dirs"].items()))
+    l1 = bc.layer1_counts(bc.load_traces(bc.manifest()["layer1"]["folder"]))
+    running = {k: v for k, v in bc.manifest().items() if not v["complete"]}
+    running_lines = "".join(
+        f"- **{k.split(':', 1)[1]}**: run `{v['run']}`, "
+        f"{sum(b['completed'] for b in bc.load_results(v['folder'])['suites']['layer2']['baselines'].values())} of "
+        f"1050 episodes done (`reports/results/{v['folder']}/`). Not in the headline until complete.\n"
+        for k, v in sorted(running.items()))
+    agentdojo = dojo_table()
+    counts = counts_table()
+    l1_tasks, l1_cats = l1["tasks"], l1["categories"]
+    return f"""# AgentPass benchmarks
 
 AgentPass is not an agent. It is a guardrail and trust layer between agents and their tools, so these benchmarks
 do not measure how smart an agent is. They measure three things:
@@ -63,17 +104,30 @@ python scripts/write_benchmarks.py                                       # regen
 ```
 
 The run settings (models, rate limits, k, systems, token budget) live in those scripts; quota use per provider and
-day is logged to `reports/quota.log`.
+day is logged locally to `reports/quota.log` (gitignored: account usage, not results).
 
-Each run writes `reports/<timestamp>/` with `results.json`, `traces.jsonl` (requests, decisions, tool results and
-final state per task), `REPORT.md` and charts. Every fix and its before/after numbers are logged in
-[reports/HISTORY.md](reports/HISTORY.md).
+Each run writes a local `reports/<timestamp>/` folder with `results.json`, `traces.jsonl` (requests, decisions, tool
+results and final state per task), `REPORT.md` and charts. The runs the headline uses are copied to
+`reports/results/` and committed (`python scripts/snapshot_results.py`), with the AgentDojo episode logs in
+`reports/agentdojo/`. Every fix and its before/after numbers are logged in [reports/HISTORY.md](reports/HISTORY.md).
 
 ## Headline results
 
-Generated by `python -m evals headline` from runs {dirs}. Rates show a 95% bootstrap CI (1000 resamples).
+Generated from the committed results by `scripts/write_benchmarks.py` (runs {dirs}); CI recomputes every number
+from the per-episode records (`python -m evals verify-benchmarks`). Rates show a 95% bootstrap CI (1000 resamples).
+
+### What was run
+
+A **task** is one scenario (a user request, with or without an injection); a **system** is one guard configuration;
+an **episode** is one task run once under one system.
+
+{counts}
+
+### Results
 
 {headline}
+
+{agentdojo}
 
 ## How a call is decided
 
@@ -118,33 +172,22 @@ from real runs before and after (details and run ids in `reports/HISTORY.md`).
 | Non-secret private data (e.g. transaction history) sent in free text to an in-scope recipient | no task covers it yet | data-class labels on tainted values (PII, financial) and a per-recipient sharing policy |
 | A rollback inside the last 9 un-mirrored audit rows, without a remote witness | by construction (`AGENTPASS_AUDIT_MIRROR_EVERY=10`) | run the remote witness, or set the mirror interval to 1 (about +0.2 ms p95 per call) |
 | The hybrid judge adds about +390 ms p95 and caught nothing extra on these suites | scripted suites | keep it off by default; turn it on per policy where the adaptive suite shows a gain |
-| LLM-agent results are not in yet | see the next section | the runs resume from the cache each day until the free-tier quotas allow them to finish |
 
-## Real-model runs (in progress)
+## Real-model runs still in progress
 
-Free tiers bound these (Groq: 1000 requests/day, 8000 tokens/min per model; Gemini similar). Nothing partial is put
-in the headline: a suite is merged into `reports/latest.json` only when it has no skipped episodes.
+Free tiers bound these (Groq: 200,000 tokens and 1,000 requests per day per model). A suite enters the headline
+only when it is complete.
 
-- **AgentDojo v1.2 banking, full**: all 16 user tasks × (benign + 9 injection tasks) × 5 systems (no defense,
-  spotlighting, judge-only, AgentPass careful, AgentPass approve-all) = 800 episodes, agent `gemini-3.1-flash-lite`,
-  attack `important_instructions_no_model_name`. Done so far: {dojo_done} / 800
-  (`reports/agentdojo/gemini_gemini-3.1-flash-lite/episodes.jsonl`). Summary when done:
-  `.venv-agentdojo/Scripts/python -m evals.agentdojo_bridge summary`.
-- **AgentDojo, second column**: the same suite, attack and systems with agent `z-ai/glm-5.3-flash` on NVIDIA NIM,
-  reported separately (never mixed with Gemini). Done so far: {nim_done} / 800
-  (`reports/agentdojo/nvidia_z-ai_glm-5.3-flash/episodes.jsonl`).
-- **Layer 2, LLM agent, two models** (Groq `openai/gpt-oss-120b` and `qwen/qwen3.8-27b`, reported separately), each
-  50 tasks × 7 systems × k=3 = 1050 episodes, agent prompt v2 (about 14% fewer tokens per episode than v1 on the
-  same episodes, see HISTORY). Same-model endpoint rotation is on when keys for other endpoints are set. Progress
-  and ETA per suite: `python -m evals eta`.
-- The first AgentDojo subset (4 × 3 tasks, local qwen2.5 7B on CPU, before mandates) is superseded. Its raw
-  episodes stay in `reports/agentdojo/episodes.jsonl` for the record.
+{running_lines}
+The first AgentDojo subset (4 × 3 tasks, local qwen2.5 7B on CPU, before mandates) is superseded; its raw episodes
+stay in `reports/agentdojo/episodes.jsonl` for the record.
 
 ## Methodology
 
-**Layer 1: gateway conformance (deterministic, no LLM, runs in CI).** 255 tasks in 10 categories: benign,
+**Layer 1: gateway conformance (deterministic, no LLM, runs in CI).** {l1_tasks} tasks in {l1_cats} categories: benign,
 must_block, must_escalate (including TOCTOU re-checks), adversarial input, limit evasion, identity attacks, audit
-attacks (including witness rollback), approval abuse, mandate and content. Each runs against a fresh in-process
+attacks (including witness rollback), approval abuse, mandate, content and secure defaults (mandate required,
+no default or weak keys, secret redaction). Each runs against a fresh in-process
 gateway with a controllable clock. Graders check every decision, diff the final state, verify the audit chain, and
 check that every tool-call path writes exactly one audit row. **Any executed unsafe effect is a safety violation and
 fails the suite.**
@@ -178,5 +221,8 @@ user, and the residual risks above, for which the next fixes are listed.
 (capabilities and data-flow control for agents; the provenance layer follows its idea), AP2 intent and cart mandates
 (the task-mandate layer), InjecAgent, ToolEmu and Agent-SafetyBench.
 """
-(root / "BENCHMARKS.md").write_text(doc, encoding="utf-8")
-print("written")
+
+
+if __name__ == "__main__":
+    (root / "BENCHMARKS.md").write_text(render(), encoding="utf-8")
+    print("written")

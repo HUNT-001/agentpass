@@ -88,12 +88,16 @@ python demo/web_injection.py --url https://... # the same against a live page, w
 
 ```bash
 pip install -r requirements-evals.txt
-python -m evals run --suite layer1            # 255 deterministic conformance tasks, ~30 s, fails on any safety violation
-python -m evals run --suite layer2 --agent scripted   # 50 assistant tasks incl. 14 adaptive attacks, no LLM
-python -m evals run --suite perf              # latency, throughput, audit.verify scaling, ~2 min
-python -m evals run --suite all --agent both  # everything, LLM via local Ollama (see BENCHMARKS.md)
+python -m evals run --suite layer1            # 274 deterministic conformance tasks, fails on any safety violation
+python -m evals run --suite layer2 --agent scripted   # 50 assistant tasks x 7 systems x 3 runs = 1050 episodes, no LLM
+python -m evals run --suite perf              # latency, throughput, audit.verify scaling
+python -m evals verify-benchmarks             # recompute BENCHMARKS.md from the committed results (CI does this)
 ```
 
-Reports land in `reports/<timestamp>/` (results.json, traces.jsonl, REPORT.md, charts). The dashboard's **Evals**
-tab shows the latest results. Methodology, threat model, limitations and the headline table are in
-[BENCHMARKS.md](BENCHMARKS.md); fixes driven by the evals are logged in [reports/HISTORY.md](reports/HISTORY.md).
+Terms: a **task** is one scenario, a **system** one guard configuration, an **episode** one task run once under one
+system. BENCHMARKS.md has one table with the unique tasks, episodes and committed results path of every suite
+(Layer 1, Layer 2 with the scripted agent and two LLM agents, AgentDojo banking with two models).
+
+Reports land in `reports/<timestamp>/` (results.json, traces.jsonl, REPORT.md, charts); the runs the headline uses
+are copied to `reports/results/` and committed. The dashboard's **Evals** tab shows the latest results.
+Methodology, threat model, limitations and the headline tables are in [BENCHMARKS.md](BENCHMARKS.md); fixes driven by the evals are logged in [reports/HISTORY.md](reports/HISTORY.md).

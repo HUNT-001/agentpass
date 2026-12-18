@@ -90,6 +90,8 @@ def write_run(report_dir: pathlib.Path, suites: dict, traces: list[dict], args: 
         except ValueError:
             pass
     for name, data in suites.items():
+        if args.get("only"):
+            continue  # a filtered run (--only) covers a subset of tasks: never let it replace a full result
         if name.startswith("layer2") and any(b["skipped"] for b in data.get("baselines", {}).values()):
             continue  # never let an incomplete Layer 2 run replace complete results
         if name == "layer2" and data.get("llm"):  # one entry per model: results never mix models

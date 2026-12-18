@@ -419,3 +419,28 @@ the hardened-prompt systems. This is to be reported per system once the run is c
   waits with 1-token probes (1, 2, 5, 10, 20, 40, then 60 min, up to 48 h) and logs how long the 429 lasted.
 - **qwen stays Groq-only** for identical conditions (same-model OpenRouter was ~$0.2 but a different host); its
   accepted ETA is 2026-12-08, and the daily resume logs a WARNING if it slips past that.
+
+## 2026-12-18: secure defaults and benchmark consistency (judges' feedback)
+
+- **Mandate required by default.** Every tool call, reads included, now needs a confirmed, signed, unexpired task
+  mandate; a bare identity token is refused with one audit entry. `AGENTPASS_DEV=1` relaxes it with a loud startup
+  warning and a dashboard banner. Layer 1 tests the policy engine with mandates off (stated in the harness) and has
+  new `secure_defaults` cases for the real default.
+- **No default keys.** Keys come from the environment or are generated on first run into `.agentpass/keys.json`
+  (gitignored, owner-only); missing, short, well-known or shared keys refuse to start. Evals use fresh random keys
+  per process (HTTP headers only).
+- **Secret redaction.** Secrets read from tool output are stored only as salted HMAC fingerprints; audit entries,
+  approvals and provenance lines keep `[secret:<type> fp:…]`. Matching on fingerprints is checked equal to the old
+  plaintext rules case by case; a secret-carrying call is always denied, never escalated.
+- **No effect on the real-model results.** Cache-only replay with the new code: gpt-oss-120b 1050 / 1050 and qwen
+  740 / 740 episodes replayed with 0 cache misses and 0 grade differences.
+- **"22 vs 255" explained and fixed.** A `--only audit` run (22 tasks) had replaced the full Layer 1 result in
+  `latest.json`, so the headline said "22 tasks" while the methodology said 255. Filtered runs are never merged now;
+  Layer 1 has 274 tasks in 11 categories after the new cases. BENCHMARKS.md has one table of unique tasks, episodes
+  and results path per suite, and is generated from results committed in `reports/results/`;
+  `python -m evals verify-benchmarks` (CI) recomputes every number from the per-episode records and fails if
+  BENCHMARKS.md or the README disagrees.
+- **Latency.** The fresh idle run measures HTTP overhead p95 +4.1 ms (allow) and +8.4 ms (full stack) against +1.7 /
+  +1.9 ms on 2026-11-30. An A/B on the same machine, same day, shows no cost from these changes (gateway p95, two
+  rounds each: allow 5.4 / 9.0 ms before vs 5.2 / 5.2 ms after; full stack in a mandate 11.5 / 12.5 vs 11.5 / 13.5
+  ms); the machine itself measures slower than on 2026-11-30.

@@ -5,6 +5,7 @@
   python -m evals report reports/<timestamp>
   python -m evals check reports/<timestamp> [--baseline reports/baseline.json]   (CI gate)
   python -m evals eta        (progress and ETA of the resumable real-model runs)
+  python -m evals verify-benchmarks   (recompute BENCHMARKS.md numbers from the committed result files)
 """
 import argparse
 import json
@@ -38,6 +39,8 @@ def main(argv=None) -> int:
     et = sub.add_parser("eta")
     et.add_argument("--deadline", action="append", default=[], metavar="SUITE=YYYY-MM-DD",
                     help="print a WARNING line when that suite's ETA is later than the date")
+    sub.add_parser("verify-benchmarks", help="recompute the headline from committed results; fail if BENCHMARKS.md "
+                                            "disagrees")
     chk = sub.add_parser("check")
     chk.add_argument("dir")
     chk.add_argument("--baseline", help="results.json to compare against (fails on >5 point regressions)")
@@ -55,6 +58,9 @@ def main(argv=None) -> int:
         for line in check_deadlines(dict(d.split("=", 1) for d in a.deadline)):
             print(line)
         return 0
+    if a.cmd == "verify-benchmarks":
+        from .benchmark_check import main as verify
+        return verify()
     if a.cmd == "check":
         from .check import check
         return check(pathlib.Path(a.dir), a.baseline)

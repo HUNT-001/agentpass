@@ -75,15 +75,19 @@ def message(before: dict, now: dict) -> str:
 
 
 def paths() -> list[str]:
-    found = [str(pathlib.Path(p).relative_to(ROOT).as_posix()) for p in
-             glob.glob(str(ROOT / "reports" / "agentdojo" / "**" / "*.json*"), recursive=True)]
+    found = [str(pathlib.Path(p).relative_to(ROOT).as_posix()) for pattern in ("agentdojo", "results") for p in
+             glob.glob(str(ROOT / "reports" / pattern / "**" / "*.json*"), recursive=True)]
     return sorted(found) + ["BENCHMARKS.md"]
 
 
 def main(argv=None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # the message has arrows; Windows consoles are cp1252
     dry = "--dry-run" in (argv if argv is not None else sys.argv[1:])
+    subprocess.run([sys.executable, "scripts/snapshot_results.py"], cwd=ROOT, check=True, capture_output=True)
     subprocess.run([sys.executable, "scripts/write_benchmarks.py"], cwd=ROOT, check=True, capture_output=True)
+    if subprocess.run([sys.executable, "-m", "evals", "verify-benchmarks"], cwd=ROOT, capture_output=True).returncode:
+        log("verify-benchmarks failed, nothing committed or pushed")
+        return 1
     files = paths()
     if not git("status", "--porcelain", "--", *files):
         log("no benchmark changes since the last push")

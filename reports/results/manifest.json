@@ -1,0 +1,32 @@
+{
+ "layer1": {
+  "complete": true,
+  "folder": "layer1",
+  "result_key": "layer1",
+  "run": "20261218-214623"
+ },
+ "layer2:openai/gpt-oss-120b": {
+  "complete": true,
+  "folder": "gpt-oss-120b",
+  "result_key": "layer2",
+  "run": "20261217-085539"
+ },
+ "layer2:qwen/qwen3.8-27b": {
+  "complete": false,
+  "folder": "qwen3.8-27b",
+  "result_key": "layer2",
+  "run": "20261217-085539-1"
+ },
+ "layer2_scripted": {
+  "complete": true,
+  "folder": "layer2_scripted",
+  "result_key": "layer2_scripted",
+  "run": "20261218-214623"
+ },
+ "perf": {
+  "complete": true,
+  "folder": "perf",
+  "result_key": "perf",
+  "run": "20261218-214623"
+ }
+}

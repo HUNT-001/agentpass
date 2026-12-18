@@ -104,3 +104,14 @@ def test_runs_started_in_the_same_second_get_their_own_report_dirs(tmp_path):
     from evals.runner import new_report_dir
     a, b = new_report_dir(str(tmp_path)), new_report_dir(str(tmp_path))
     assert a != b and a.exists() and b.exists()
+
+
+def test_a_filtered_run_never_replaces_a_full_result_in_latest(tmp_path):
+    import json
+    from evals import runner
+    full = runner.new_report_dir(str(tmp_path))
+    runner.write_run(full, {"layer1": {"metrics": {"tasks": 263}}}, [], {"only": None})
+    part = runner.new_report_dir(str(tmp_path))
+    runner.write_run(part, {"layer1": {"metrics": {"tasks": 22}}}, [], {"only": "audit"})
+    latest = json.loads((tmp_path / "latest.json").read_text())
+    assert latest["suites"]["layer1"]["metrics"]["tasks"] == 263 and latest["dirs"]["layer1"] == full.name

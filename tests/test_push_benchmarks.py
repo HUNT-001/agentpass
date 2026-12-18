@@ -17,5 +17,5 @@ def test_message_lists_only_what_changed():
 def test_only_results_and_benchmarks_are_committed():
     files = pb.paths()
     assert files[-1] == "BENCHMARKS.md"
-    assert all(f.startswith("reports/agentdojo/") for f in files[:-1])
+    assert all(f.startswith(("reports/agentdojo/", "reports/results/")) for f in files[:-1])
     assert not any(x in f for f in files for x in ("logs", "quota", "progress", ".cache", ".env"))
