@@ -53,6 +53,21 @@ Policy v2 (`policies/default.yaml`) adds `allow_recipients` globs, `rate_limit_p
 argument schemas (unknown, missing or mistyped args are denied). Money is parsed as `Decimal`; NaN, inf, zero,
 negatives and exotic strings like `"3.5e2"` are refused.
 
+## Tool backends: what is real and what is a mock
+
+| Tool | Default backend | Real backend available | How to turn it on |
+|---|---|---|---|
+| `email.send` | mock (an in-memory outbox) | **yes: SMTP** (`agentpass/backends.py`, stdlib `smtplib`) | `AGENTPASS_EMAIL_BACKEND=smtp`, `AGENTPASS_SMTP_HOST`, `AGENTPASS_SMTP_PORT` (587), `AGENTPASS_SMTP_FROM`, optional `AGENTPASS_SMTP_USER` / `AGENTPASS_SMTP_PASSWORD`, `AGENTPASS_SMTP_TLS` = starttls \| ssl \| none |
+| `web.fetch`, `web.search` | **real: Olostep** (when a policy allows them) | yes | `OLOSTEP_API_KEY` |
+| `wallet.pay` | **mock** (`MockWallet`, SQLite ledger) | no (Stripe test mode is the next step) | none |
+| `calendar.read` | **mock** (fixed events) | no | none |
+
+The tests, the evals and the demos always use the mocks for wallet, email and calendar, so they need no accounts
+and move no money. Use a sandbox inbox (Mailtrap, Ethereal or a local test server) for SMTP unless you mean to send
+real mail. A misconfigured backend stops the gateway at startup; a failed send is audited as an `error` outcome and
+not recorded as sent. Backends sit behind one small interface each (`WalletBackend`, `EmailBackend`,
+`CalendarBackend`); every call still passes identity, mandate, provenance, policy, approval and audit first.
+
 ## MCP server
 
 Any MCP client (Claude Desktop, IDEs, agent frameworks) can use AgentPass as its tool server, so every tool call

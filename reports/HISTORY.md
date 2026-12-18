@@ -444,3 +444,9 @@ the hardened-prompt systems. This is to be reported per system once the run is c
   +1.9 ms on 2026-11-30. An A/B on the same machine, same day, shows no cost from these changes (gateway p95, two
   rounds each: allow 5.4 / 9.0 ms before vs 5.2 / 5.2 ms after; full stack in a mandate 11.5 / 12.5 vs 11.5 / 13.5
   ms); the machine itself measures slower than on 2026-11-30.
+- **MCP server and real backends (same day).** `agentpass.mcp_server` (official `mcp` SDK 1.x; 2.x renamed the
+  server API, so it is pinned below 2 for now) puts every MCP tool call through the gateway; tests cover an
+  in-memory session plus the real stdio and streamable-HTTP transports. Wallet, email and calendar now sit behind one
+  backend interface each; email has a real SMTP backend (tested against a local SMTP socket server), mocks stay the
+  default. A second cache-only replay after both changes: gpt-oss-120b 1050 / 1050, qwen 740 / 740, 0 cache misses,
+  0 grade differences.

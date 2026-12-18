@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from .approvals import AlreadyResolved, ApprovalQueue
 from .audit import AuditLog, RemoteWitness, compact
+from . import backends as backendslib
 from . import keys as keyslib
 from . import redact as redactlib
 from .identity import InvalidToken, Issuer, load_or_create_key, public_key_b64, verify
@@ -106,7 +107,7 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
                      mirror=store if audit_path != ":memory:" and mirror_every > 0 else None, remote=remote,
                      mirror_every=max(1, mirror_every))
     wallet = MockWallet(wallet_balance, store=store, clock=clock)
-    tools, approvals = ToolRegistry(wallet), ApprovalQueue(store, clock=clock)
+    tools, approvals = ToolRegistry(wallet, email=backendslib.email_from_env()), ApprovalQueue(store, clock=clock)
     # live web tools (Olostep) only where the policy allows them; callers may still replace them via register()
     named = {r.get("tool") for a in (engine.rules.get("agents") or {}).values() for r in (a or {}).get("allow", [])}
     weblib.register(tools, sorted(named & set(weblib.SCHEMAS)))
