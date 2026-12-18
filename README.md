@@ -53,6 +53,20 @@ Policy v2 (`policies/default.yaml`) adds `allow_recipients` globs, `rate_limit_p
 argument schemas (unknown, missing or mistyped args are denied). Money is parsed as `Decimal`; NaN, inf, zero,
 negatives and exotic strings like `"3.5e2"` are refused.
 
+## MCP server
+
+Any MCP client (Claude Desktop, IDEs, agent frameworks) can use AgentPass as its tool server, so every tool call
+goes through identity, task mandate, provenance, policy, approval and audit:
+
+```bash
+python -m agentpass.task "Summarise the page at https://example.com/article"   # the user confirms a task
+AGENTPASS_AGENT_TOKEN=<token> python -m agentpass.mcp_server                    # stdio; --http for streamable HTTP
+python demo/mcp_injection.py                                                    # an injection blocked via MCP
+```
+
+The MCP server holds only the task token, never the admin or user key. Claude Desktop config and details:
+[docs/MCP.md](docs/MCP.md).
+
 ## Live web tools (Olostep)
 
 `web.fetch` (scrape one page) and `web.search` are backed by [Olostep](https://docs.olostep.com) when a policy

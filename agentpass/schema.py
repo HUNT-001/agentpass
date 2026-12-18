@@ -65,3 +65,27 @@ def validate(schema: dict, args) -> str | None:
         else:
             raise ValueError(f"unknown schema type {kind!r}")
     return None
+
+
+_JSON_TYPES = {"str": "string", "int": "integer", "bool": "boolean", "number": "number", "list": "array"}
+
+
+def to_json_schema(schema: dict | None) -> dict:
+    """The same argument spec as JSON Schema, for clients that need one (MCP). The gateway still validates."""
+    props, required = {}, []
+    for name, spec in (schema or {}).items():
+        kind = spec.get("type", "str")
+        if kind == "money":
+            p = {"type": ["string", "number"], "description": "amount as a plain decimal, e.g. \"420.50\""}
+        else:
+            p = {"type": _JSON_TYPES.get(kind, "string")}
+            if kind == "str":
+                p["maxLength"] = spec.get("max_len", DEFAULT_MAX_LEN)
+                if "pattern" in spec:
+                    p["pattern"] = f"^(?:{spec['pattern']})$"
+        if spec.get("nullable"):
+            p["type"] = [*([p["type"]] if isinstance(p["type"], str) else p["type"]), "null"]
+        props[name] = p
+        if spec.get("required"):
+            required.append(name)
+    return {"type": "object", "properties": props, "required": required, "additionalProperties": False}

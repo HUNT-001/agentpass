@@ -431,8 +431,14 @@ def create_app(policy_path: str | None = None, audit_path: str | None = None, ad
         return {"require_mandate": require_mandate, "dev_mode": not require_mandate}
 
     @app.get("/tools")
-    def list_tools():
-        return {"tools": tools.names()}
+    def list_tools(schemas: bool = False):
+        """Registered tools; with ?schemas=true also each tool's argument schema as JSON Schema (for MCP clients).
+        Listing a tool grants nothing: every call is still decided by the gateway."""
+        from .schema import to_json_schema
+        out = {"tools": tools.names()}
+        if schemas:
+            out["schemas"] = {t: to_json_schema(tools.schema(t)) for t in tools.names()}
+        return out
 
     @app.post("/call")
     def call(req: CallRequest, authorization: str | None = Header(None)):
