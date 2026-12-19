@@ -9,13 +9,13 @@
   "complete": true,
   "folder": "gpt-oss-120b",
   "result_key": "layer2",
-  "run": "20261217-085539"
+  "run": "20261219-053513-1"
  },
  "layer2:qwen/qwen3.8-27b": {
   "complete": false,
   "folder": "qwen3.8-27b",
   "result_key": "layer2",
-  "run": "20261217-085539-1"
+  "run": "20261219-053513"
  },
  "layer2_scripted": {
   "complete": true,
