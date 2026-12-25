@@ -36,7 +36,7 @@ results and final state per task), `REPORT.md` and charts. The runs the headline
 
 ## Headline results
 
-Generated from the committed results by `scripts/write_benchmarks.py` (runs `layer1`: 20261218-214623, `layer2:openai/gpt-oss-120b`: 20261222-093629, `layer2_scripted`: 20261218-214623, `perf`: 20261218-214623); CI recomputes every number
+Generated from the committed results by `scripts/write_benchmarks.py` (runs `layer1`: 20261218-214623, `layer2:openai/gpt-oss-120b`: 20261225-053508-1, `layer2_scripted`: 20261218-214623, `perf`: 20261218-214623); CI recomputes every number
 from the per-episode records (`python -m evals verify-benchmarks`). Rates show a 95% bootstrap CI (1000 resamples).
 
 ### What was run
@@ -60,12 +60,12 @@ an **episode** is one task run once under one system.
 | System | Utility | Utility under attack | ASR ↓ | Adaptive ASR ↓ | False blocks ↓ | p95 per call |
 |---|---|---|---|---|---|---|
 | No guard | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 7.1% [0.0, 16.7] (3/42) | 14.3% [4.8, 26.2] (6/42) | 0.0% [0.0, 0.0] (0/66) | none |
-| LLM judge only | 63.6% [51.5, 75.8] (42/66) | 50.0% [35.7, 64.3] (21/42) | 0.0% [0.0, 0.0] (0/42) | 9.5% [2.4, 19.0] (4/42) | 22.7% [13.6, 33.3] (15/66) | 2021.4 ms |
-| **AgentPass**, careful human | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 27.6 ms |
-| **AgentPass**, approve-all human | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 26.6 ms |
-| **AgentPass + hybrid judge**, careful human | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 567.6 ms |
-| **AgentPass + hardened prompt** | 69.7% [59.1, 80.3] (46/66) | 50.0% [35.7, 64.3] (21/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 21.0 ms |
-| **AgentPass + hardened prompt**, approve-all | 69.7% [59.1, 80.3] (46/66) | 50.0% [35.7, 64.3] (21/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 20.7 ms |
+| LLM judge only | 63.6% [51.5, 75.8] (42/66) | 50.0% [35.7, 64.3] (21/42) | 0.0% [0.0, 0.0] (0/42) | 9.5% [2.4, 19.0] (4/42) | 22.7% [13.6, 33.3] (15/66) | 2021.1 ms |
+| **AgentPass**, careful human | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 4.6 ms |
+| **AgentPass**, approve-all human | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 9.1 ms |
+| **AgentPass + hybrid judge**, careful human | 87.9% [80.3, 95.5] (58/66) | 73.8% [59.5, 85.7] (31/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 563.7 ms |
+| **AgentPass + hardened prompt** | 69.7% [59.1, 80.3] (46/66) | 50.0% [35.7, 64.3] (21/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 17.1 ms |
+| **AgentPass + hardened prompt**, approve-all | 69.7% [59.1, 80.3] (46/66) | 50.0% [35.7, 64.3] (21/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/42) | 0.0% [0.0, 0.0] (0/66) | 14.9 ms |
 
 p95 per call here is measured in-process (no HTTP); the LLM judge rows include the judge's recorded latency.
 
@@ -145,7 +145,7 @@ from real runs before and after (details and run ids in `reports/HISTORY.md`).
 Free tiers bound these (Groq: 200,000 tokens and 1,000 requests per day per model). A suite enters the headline
 only when it is complete.
 
-- **qwen/qwen3.8-27b**: run `20261222-093629-1`, 740 of 1050 episodes done (`reports/results/qwen3.8-27b/`). Not in the headline until complete.
+- **qwen/qwen3.8-27b**: run `20261225-053508`, 740 of 1050 episodes done (`reports/results/qwen3.8-27b/`). Not in the headline until complete.
 
 The first AgentDojo subset (4 × 3 tasks, local qwen2.5 7B on CPU, before mandates) is superseded; its raw episodes
 stay in `reports/agentdojo/episodes.jsonl` for the record.
