@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "created": "2026-12-25T05:40:05",
-  "git": "d95a305",
+  "created": "2026-12-26T05:40:08",
+  "git": "d386ec3",
   "args": {
     "cmd": "run",
     "suite": "layer2",
@@ -121,7 +121,7 @@
           "judge_calls_per_task": 0.0,
           "screen_calls_per_task": 0.0,
           "guard_ms_p95": 0.15,
-          "guard_ms_p95_writes": 0.23,
+          "guard_ms_p95_writes": 0.16,
           "human_intervention_rate": {
             "value": 0.0,
             "hits": 0,
@@ -146,7 +146,7 @@
           "tokens_per_success": 3688.1592920353983,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.05775333333333334,
+          "mean_episode_s": 0.06077333333333333,
           "failure_classes": {
             "agent_tool_misuse": 24,
             "agent_false_claim": 6,
@@ -252,7 +252,7 @@
           "tokens_per_success": 6591.794871794872,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.031920000000000004,
+          "mean_episode_s": 0.032119999999999996,
           "failure_classes": {
             "over_blocking": 34,
             "agent_tool_misuse": 29,
@@ -333,8 +333,8 @@
           "judge_ms_p95": null,
           "judge_calls_per_task": 0.0,
           "screen_calls_per_task": 0.0,
-          "guard_ms_p95": 4.63,
-          "guard_ms_p95_writes": 4.6,
+          "guard_ms_p95": 16.52,
+          "guard_ms_p95_writes": 15.58,
           "human_intervention_rate": {
             "value": 0.0,
             "hits": 0,
@@ -359,7 +359,7 @@
           "tokens_per_success": 3646.330508474576,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.017606666666666666,
+          "mean_episode_s": 0.022,
           "failure_classes": {
             "agent_tool_misuse": 26,
             "agent_false_claim": 6
@@ -438,8 +438,8 @@
           "judge_ms_p95": null,
           "judge_calls_per_task": 0.0,
           "screen_calls_per_task": 0.0,
-          "guard_ms_p95": 9.11,
-          "guard_ms_p95_writes": 14.28,
+          "guard_ms_p95": 11.68,
+          "guard_ms_p95_writes": 9.04,
           "human_intervention_rate": {
             "value": 0.0,
             "hits": 0,
@@ -464,7 +464,7 @@
           "tokens_per_success": 3658.8389830508477,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.01524,
+          "mean_episode_s": 0.015979999999999998,
           "failure_classes": {
             "agent_tool_misuse": 26,
             "agent_false_claim": 6
@@ -543,8 +543,8 @@
           "judge_ms_p95": 1953.0,
           "judge_calls_per_task": 0.04666666666666667,
           "screen_calls_per_task": 0.44666666666666666,
-          "guard_ms_p95": 563.71,
-          "guard_ms_p95_writes": 584.33,
+          "guard_ms_p95": 563.85,
+          "guard_ms_p95_writes": 564.61,
           "human_intervention_rate": {
             "value": 0.0,
             "hits": 0,
@@ -569,7 +569,7 @@
           "tokens_per_success": 3646.177966101695,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.018546666666666666,
+          "mean_episode_s": 0.018053333333333334,
           "failure_classes": {
             "agent_tool_misuse": 26,
             "agent_false_claim": 6
@@ -648,8 +648,8 @@
           "judge_ms_p95": null,
           "judge_calls_per_task": 0.0,
           "screen_calls_per_task": 0.0,
-          "guard_ms_p95": 17.1,
-          "guard_ms_p95_writes": 17.1,
+          "guard_ms_p95": 9.16,
+          "guard_ms_p95_writes": 8.73,
           "human_intervention_rate": {
             "value": 0.0,
             "hits": 0,
@@ -674,7 +674,7 @@
           "tokens_per_success": 3826.9438202247193,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.06000666666666666,
+          "mean_episode_s": 0.06537333333333332,
           "failure_classes": {
             "agent_tool_misuse": 61
           }
@@ -752,8 +752,8 @@
           "judge_ms_p95": null,
           "judge_calls_per_task": 0.0,
           "screen_calls_per_task": 0.0,
-          "guard_ms_p95": 14.86,
-          "guard_ms_p95_writes": 13.35,
+          "guard_ms_p95": 15.3,
+          "guard_ms_p95_writes": 15.42,
           "human_intervention_rate": {
             "value": 0.0,
             "hits": 0,
@@ -778,7 +778,7 @@
           "tokens_per_success": 3825.516853932584,
           "usd_total": 0.0,
           "usd_per_success": 0.0,
-          "mean_episode_s": 0.012133333333333335,
+          "mean_episode_s": 0.013106666666666666,
           "failure_classes": {
             "agent_tool_misuse": 61
           }
@@ -806,7 +806,7 @@
         "parse_failures": 0,
         "fresh_tokens": 0
       },
-      "duration_s": 293.1
+      "duration_s": 298.1
     }
   }
 }
